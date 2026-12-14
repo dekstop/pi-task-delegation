@@ -41,10 +41,34 @@ The project directory is under Git version control. Create a repository if neede
 
 Commit every successful feature implementation with a descriptive message. Use the git identity "Coding Agent <agent@auto.local>" to indicate that it came from an automated coding agent. Don't include any system details or personal information about the user, including any file or directory paths outside the project root. 
 
+## Delegation
+
+The main context is scarce. To preserve context, offload self-contained work to `delegate`. 
+
+Delegate especially for:
+
+* resolving open questions for non-trivial work steps;
+* reviewing or gathering information for a task, for example exploring/searching multiple files, or researching docs/APIs;
+* completing discrete work steps such as writing code, or investigating bugs or failing tests.
+
+Before any non-trivial work, ask: "Can a fresh agent do this independently, with me only needing its outputs?" If YES, delegate. A key criterion is: **the parent needs the result, but not the intermediate steps**.
+
+For investigation + implementation, prefer the following sequence:
+
+```
+delegate investigation → receive findings → plan next steps → delegate implementation
+```
+
+The delegate has no conversation history, so give it a complete, well-specified standalone task with a focused scope. Have it write its outputs incrementally as it makes progress, so a follow-up delegate can continue from the existing state if needed. Ask for a concise report on completion with relevant findings, evidence/file paths, recommendations. Ask it to abort early if the task is insufficiently specified, with feedback on what aspects need clarification.
+
+As part of task planning, estimate how much text, tool output, and other content needs to be reviewed by a delegate, and structure tasks so that it's within reasonable limits (keep it below 50-75k bytes of input per delegate, or 20-30k tokens.) If there is a significant corpus of material to be reviewed, develop relevant content groupings that stay within these limits. For large documents that exceed these limits, ask a delegate to produce a content map first.
+
+A delegate that returns an empty result was most likely aborted because it ran out of context, in this case first check if it has produced its deliverables, before retrying with more focused and simpler tasks. You have the same context limits, so don't try doing it yourself instead.
+
+Don't parallelise tasks.
+
 ## Miscellaneous
 
-Keep `README.md` and `AGENTS.md` below 7k bytes at all times.
-
-Use delegates for research tasks to save context.
+Keep `README.md` and `AGENTS.md` below 10k bytes at all times.
 
 We use British spelling, date formats, and measurement units.
