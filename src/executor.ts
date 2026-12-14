@@ -419,10 +419,31 @@ export async function executeChildTask(
 		clearFlushTimer();
 		if (abortHandler && signal) signal.removeEventListener("abort", abortHandler);
 		if (session) {
+			// AgentSession.dispose() does not emit session_shutdown (only
+			// AgentSessionRuntime.dispose() does), so extensions that spawn
+			// subprocesses on session events — e.g. pi-mcp's MCP servers —
+			// would leak one process per configured server per delegate.
+			// Mirror AgentSessionRuntime.dispose(): emit session_shutdown
+			// (reason "quit") before dispose(), which invalidates the
+			// extension ctx. Best-effort and logged: a lifecycle failure
+			// must not corrupt the delegate result, but should stay
+			// diagnosable. See earendil-works/pi#12797.
+			try {
+				const runner = session.extensionRunner;
+				if (
+					runner &&
+					typeof runner.hasHandlers === "function" &&
+					runner.hasHandlers("session_shutdown")
+				) {
+					await runner.emit({ type: "session_shutdown", reason: "quit" });
+				}
+			} catch (err) {
+				console.error("[pi-task-delegation] child session_shutdown emit failed:", err);
+			}
 			try {
 				session.dispose();
-			} catch {
-				// best-effort
+			} catch (err) {
+				console.error("[pi-task-delegation] child session dispose failed:", err);
 			}
 		}
 	}
