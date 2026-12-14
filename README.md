@@ -58,9 +58,23 @@ isolated delegate to generate 100 test records in this format, keep the files
 
 When the scratch directory of an isolated delegate is retained, the path is included in the result so the parent can access any files created during execution.
 
+### Parallel delegates
+
+Multiple `delegate` calls emitted in a single response run in **parallel** — each gets its own child session, context, and live output row. When there are independent tasks, emit several delegates at once instead of one per turn; only serialise when a task depends on another's result.
+
+Caveat: Pi serialises `edit`/`write` calls to the same file process-wide, but concurrent `bash` commands (git, builds, tests) are not serialised, and logical races remain possible. For parallel work, give each project-scoped delegate a disjoint set of files, or prefer `isolated` scope where feasible.
+
 ## Viewing delegate output
 
-The delegate's final result is rendered as Markdown (fenced code blocks are syntax highlighted). Long output is collapsed by default: the live child transcript shows the last lines and the final result shows the first lines, with a hint to press `ctrl+o` (the global Pi expand shortcut) to reveal the full output.
+Long output is collapsed by default; `ctrl+o` (the global Pi expand shortcut) reveals it. The renderer adapts to the delegate's state:
+
+| State | Rendering | Syntax highlighting |
+|-------|-----------|---------------------|
+| Live transcript (while running) | Plain text, collapsed to the last 10 lines | No |
+| Final result, collapsed | Plain text, collapsed to the first 10 lines | No |
+| Final result, expanded (`ctrl+o`) | Markdown (`getMarkdownTheme()`) | Yes — fenced code blocks |
+
+Highlighting is deliberately limited to the expanded final result: the live transcript is a plain-text buffer (tool-call prefixes, tool output, assistant text) rather than Markdown, and fenced blocks are usually unclosed mid-stream. This mirrors Pi's built-in tools (`bash` never highlights; `read` does).
 
 ## Setup
 

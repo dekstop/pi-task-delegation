@@ -28,10 +28,13 @@ export default function (pi: ExtensionAPI) {
 			"Delegate a self-contained task to a fresh, isolated delegate. " +
 			"The delegate runs in a clean context (no shared conversation history) " +
 			"with the project working directory and the normal tools (read, bash, edit, write), " +
-			"but cannot delegate further. Returns the delegate's final answer.",
+			"but cannot delegate further. Returns the delegate's final answer. " +
+			"Multiple delegate calls in a single response run in parallel.",
 		promptSnippet: "Delegate a task to a fresh, isolated delegate (clean context, no further delegation)",
 		promptGuidelines: [
 			"Use delegate to delegate a self-contained task to a fresh delegate when the work is isolated and does not need the parent's conversation history.",
+			"When there are multiple independent tasks, emit several delegate calls in a single response — they run in parallel. Only serialise when a task depends on the result of another.",
+			"For parallel project-scoped delegates, give each a disjoint set of files to touch; concurrent bash commands (git, builds) are not serialised. Prefer isolated scope for parallel work where feasible.",
 		],
 		parameters: Type.Object({
 			task: Type.String({ description: "The task to delegate, in natural language." }),
