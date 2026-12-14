@@ -3,10 +3,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+	appendPartialTranscript,
 	buildDelegateFraming,
 	classifyOutcome,
 	executeChildTask,
 	extractFinalAssistantText,
+	finalizeChildOutcome,
 	type AgentMessageLike,
 } from "../src/executor.js";
 
@@ -202,5 +204,78 @@ describe("executeChildTask (SDK-free paths)", () => {
 			onStatus: (s) => statuses.push(s),
 		});
 		expect(statuses).toContain("done");
+	});
+});
+
+describe("appendPartialTranscript", () => {
+	it("returns the error unchanged when there is no transcript", () => {
+		expect(appendPartialTranscript("boom", "")).toBe("boom");
+		expect(appendPartialTranscript("boom", "   \n  ")).toBe("boom");
+	});
+
+	it("appends the full transcript when it fits", () => {
+		const r = appendPartialTranscript("boom", "line 1\nline 2", 30);
+		expect(r).toBe("boom\n\nPartial delegate transcript (tail):\nline 1\nline 2");
+	});
+
+	it("keeps only the tail and notes the omitted lines when truncated", () => {
+		const live = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
+		const r = appendPartialTranscript("boom", live, 30);
+		expect(r).toContain("(10 earlier lines omitted)");
+		expect(r).toContain("line 11");
+		expect(r).toContain("line 40");
+		expect(r).not.toContain("line 10\n");
+	});
+});
+
+describe("finalizeChildOutcome", () => {
+	it("passes a normal success through unchanged", () => {
+		const r = finalizeChildOutcome({
+			classified: { ok: true, stopReason: "stop" },
+			output: "All done.",
+			liveTranscript: "→ [bash] $ ls",
+		});
+		expect(r).toEqual({ ok: true, output: "All done." });
+	});
+
+	it("attaches the live transcript tail to a failure", () => {
+		const r = finalizeChildOutcome({
+			classified: { ok: false, error: "model exploded" },
+			output: "",
+			liveTranscript: "→ [read] src/x.ts\nsome tool output",
+		});
+		expect(r.ok).toBe(false);
+		expect(r.error).toContain("model exploded");
+		expect(r.error).toContain("Partial delegate transcript");
+		expect(r.error).toContain("some tool output");
+	});
+
+	it("treats a length stop with empty output as a failure, not a silent success", () => {
+		const r = finalizeChildOutcome({
+			classified: { ok: true, stopReason: "length" },
+			output: "",
+			liveTranscript: "→ [bash] $ heavy command",
+		});
+		expect(r.ok).toBe(false);
+		expect(r.error).toMatch(/context\/length limit/);
+		expect(r.error).toContain("heavy command");
+	});
+
+	it("treats whitespace-only output after a length stop as a failure", () => {
+		const r = finalizeChildOutcome({
+			classified: { ok: true, stopReason: "length" },
+			output: "   \n ",
+		});
+		expect(r.ok).toBe(false);
+	});
+
+	it("flags partial output after a length stop as incomplete rather than dropping it", () => {
+		const r = finalizeChildOutcome({
+			classified: { ok: true, stopReason: "length" },
+			output: "Partial findings...",
+		});
+		expect(r.ok).toBe(true);
+		expect(r.output).toContain("[Warning: delegate hit its length limit");
+		expect(r.output).toContain("Partial findings...");
 	});
 });

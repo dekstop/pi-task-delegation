@@ -21,7 +21,9 @@ describe("mapChildResultToText", () => {
 	});
 
 	it("falls back to a note when a successful child produced no text", () => {
-		expect(mapChildResultToText({ ok: true, scope: "project", output: "" })).toBe("(no output)");
+		expect(mapChildResultToText({ ok: true, scope: "project", output: "" })).toBe(
+			"(delegate completed without a final text response)",
+		);
 	});
 
 	it("returns a useful error on failure", () => {

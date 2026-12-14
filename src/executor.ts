@@ -83,6 +83,73 @@ export interface ClassifyInput {
 	lastAssistant?: AgentMessageLike | null;
 }
 
+/**
+ * Append the tail of the live transcript to an error message, so a failed
+ * delegate (e.g. context exhaustion) still tells the parent what the child
+ * was doing. Pure: no I/O.
+ */
+export function appendPartialTranscript(error: string, live: string, maxLines = 30): string {
+	const trimmed = live.trim();
+	if (!trimmed) return error;
+	const lines = trimmed.split("\n");
+	const tail = lines.length > maxLines ? lines.slice(-maxLines) : lines;
+	const hidden = lines.length - tail.length;
+	const prefix = hidden > 0 ? `(${hidden} earlier lines omitted)\n` : "";
+	return `${error}\n\nPartial delegate transcript (tail):\n${prefix}${tail.join("\n")}`;
+}
+
+export interface FinalizeInput {
+	classified: ClassifyResult;
+	/** Final assistant text extracted from the conversation (may be ""). */
+	output: string;
+	/** Accumulated live transcript, attached to failures for diagnostics. */
+	liveTranscript?: string;
+}
+
+export interface FinalizeResult {
+	ok: boolean;
+	output?: string;
+	error?: string;
+}
+
+/**
+ * Turn a classified outcome + final text into the result reported to the
+ * parent. Guards against silent "(no output)" successes:
+ * - failure → error, with the live transcript tail appended for context;
+ * - stopReason "length" with no final text (context exhausted before an
+ *   answer) → failure, never success;
+ * - stopReason "length" with partial text → success, but flagged as
+ *   incomplete;
+ * - otherwise → the final text as-is.
+ * Pure: no I/O.
+ */
+export function finalizeChildOutcome(input: FinalizeInput): FinalizeResult {
+	const { classified, output } = input;
+	const live = input.liveTranscript ?? "";
+	if (!classified.ok) {
+		return {
+			ok: false,
+			error: appendPartialTranscript(classified.error ?? "unknown error", live),
+		};
+	}
+	if (classified.stopReason === "length") {
+		if (!output.trim()) {
+			return {
+				ok: false,
+				error: appendPartialTranscript(
+					"delegate reached its context/length limit before producing a final answer",
+					live,
+				),
+			};
+		}
+		return {
+			ok: true,
+			output: `[Warning: delegate hit its length limit; output may be incomplete]\n${output}`,
+		};
+	}
+	return { ok: true, output };
+}
+
 export interface ClassifyResult {
 	ok: boolean;
 	stopReason?: string;
@@ -278,50 +345,55 @@ export async function executeChildTask(
 
 		// 7a. Live transcript: stream the child's tool calls, tool output,
 		//     assistant text, and reasoning through the onStatus channel.
+		//     Guarded: a transcript failure must never kill the child run.
 		unsubscribe = session.subscribe((event: any) => {
-			if (event.type === "tool_execution_start") {
-				const prefix = (live ? "\n\n" : "") + "→ [" + event.toolName + "] ";
-				if (event.toolName === "bash" && event.args?.command) {
-					live += prefix + "$ " + event.args.command + "\n";
-				} else if (event.args?.path) {
-					live += prefix + event.args.path + "\n";
-				} else {
-					live += prefix;
-				}
-				scheduleFlush();
-			} else if (event.type === "tool_execution_update") {
-				// partialResult.content contains accumulated output (not deltas).
-				// Track per toolCallId so we only append new text.
-				const content = event.partialResult?.content;
-				if (Array.isArray(content) && event.toolCallId) {
-					const text = content
-						.filter((p: any) => p.type === "text" && typeof p.text === "string")
-						.map((p: any) => p.text)
-						.join("");
-					if (text) {
-						const last = toolOutputTracker[event.toolCallId] ?? "";
-						const delta = text.slice(last.length);
-						if (delta) {
-							live += delta;
-							toolOutputTracker[event.toolCallId] = text;
-							scheduleFlush();
+			try {
+				if (event.type === "tool_execution_start") {
+					const prefix = (live ? "\n\n" : "") + "→ [" + event.toolName + "] ";
+					if (event.toolName === "bash" && event.args?.command) {
+						live += prefix + "$ " + event.args.command + "\n";
+					} else if (event.args?.path) {
+						live += prefix + event.args.path + "\n";
+					} else {
+						live += prefix;
+					}
+					scheduleFlush();
+				} else if (event.type === "tool_execution_update") {
+					// partialResult.content contains accumulated output (not deltas).
+					// Track per toolCallId so we only append new text.
+					const content = event.partialResult?.content;
+					if (Array.isArray(content) && event.toolCallId) {
+						const text = content
+							.filter((p: any) => p.type === "text" && typeof p.text === "string")
+							.map((p: any) => p.text)
+							.join("");
+						if (text) {
+							const last = toolOutputTracker[event.toolCallId] ?? "";
+							const delta = text.slice(last.length);
+							if (delta) {
+								live += delta;
+								toolOutputTracker[event.toolCallId] = text;
+								scheduleFlush();
+							}
 						}
 					}
-				}
-			} else if (event.type === "tool_execution_end") {
+				} else if (event.type === "tool_execution_end") {
 					if (event.isError) {
 						live += " ✗";
 						scheduleFlush();
 					}
 				} else if (event.type === "message_update") {
-				const ae = event.assistantMessageEvent;
-				if (ae?.type === "text_delta") {
-					live += ae.delta;
-					scheduleFlush();
-				} else if (ae?.type === "thinking_delta") {
-					live += ae.delta;
-					scheduleFlush();
+					const ae = event.assistantMessageEvent;
+					if (ae?.type === "text_delta") {
+						live += ae.delta;
+						scheduleFlush();
+					} else if (ae?.type === "thinking_delta") {
+						live += ae.delta;
+						scheduleFlush();
+					}
 				}
+			} catch {
+				// Transcript bookkeeping must never abort the child run.
 			}
 		});
 
@@ -355,7 +427,7 @@ export async function executeChildTask(
 		}
 	}
 
-	// 9. Classify the outcome.
+	// 9. Classify the outcome and finalise (never a silent empty success).
 	let lastAssistant: AgentMessageLike | null = null;
 	for (let i = messages.length - 1; i >= 0; i--) {
 		if (messages[i].role === "assistant") {
@@ -364,18 +436,18 @@ export async function executeChildTask(
 		}
 	}
 	const classified = classifyOutcome({ promptError, lastAssistant });
-	if (!classified.ok) {
+	const output = extractFinalAssistantText(messages);
+	const finalized = finalizeChildOutcome({ classified, output, liveTranscript: live });
+	if (!finalized.ok) {
 		emit("done");
 		return {
 			ok: false,
 			scope,
 			output: "",
-			error: classified.error,
+			error: finalized.error,
 			stopReason: classified.stopReason,
 		};
 	}
-
-	const output = extractFinalAssistantText(messages);
 
 	// 10. Scratch lifecycle (isolated scope only).
 	let scratchResultPath: string | undefined;
@@ -394,7 +466,7 @@ export async function executeChildTask(
 	return {
 		ok: true,
 		scope,
-		output,
+		output: finalized.output ?? "",
 		scratchPath: scratchResultPath,
 		scratchError,
 	};

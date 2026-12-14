@@ -94,7 +94,9 @@ export function mapChildResultToText(result: ChildResult): string {
 		if (result.output) lines.push(result.output);
 		if (result.scratchPath) lines.push(`Scratch retained at: ${result.scratchPath}`);
 		if (result.scratchError) lines.push(`Warning: scratch cleanup failed: ${result.scratchError}`);
-		return lines.length > 0 ? lines.join("\n") : "(no output)";
+		// A completed child with no final text is now rare (context exhaustion
+		// is reported as a failure); keep an explicit, non-misleading message.
+		return lines.length > 0 ? lines.join("\n") : "(delegate completed without a final text response)";
 	}
 
 	const parts: string[] = [`Delegate failed: ${result.error ?? "unknown error"}`];
