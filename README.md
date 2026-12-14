@@ -58,6 +58,10 @@ isolated delegate to generate 100 test records in this format, keep the files
 
 When the scratch directory of an isolated delegate is retained, the path is included in the result so the parent can access any files created during execution.
 
+## Viewing delegate output
+
+The delegate's final result is rendered as Markdown (fenced code blocks are syntax highlighted). Long output is collapsed by default: the live child transcript shows the last lines and the final result shows the first lines, with a hint to press `ctrl+o` (the global Pi expand shortcut) to reveal the full output.
+
 ## Setup
 
 Optionally add something like the following to your project's `AGENTS.md` to instruct how delegates should be used on the current project:

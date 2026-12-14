@@ -22,6 +22,47 @@ export interface DelegateToolParams {
 	scratch?: "ephemeral" | "retain";
 }
 
+/** Options for collapsePreview (see below). */
+export interface CollapsePreviewOptions {
+	/** If true, the text is returned unchanged. Default: false. */
+	expanded: boolean;
+	/** "head" keeps the first N lines, "tail" keeps the last N lines. */
+	mode: "head" | "tail";
+	/** Number of lines to keep when collapsed. Default: 10. */
+	limitLines?: number;
+	/** Expand hint appended after the hidden-line count, e.g. keyHint(...). */
+	hint?: string;
+}
+
+/** The result of collapsePreview. */
+export interface CollapsePreviewResult {
+	/** The (possibly truncated) text to render. */
+	text: string;
+	/** Number of lines hidden by the collapse (0 when expanded or unchanged). */
+	hiddenLines: number;
+}
+
+/**
+ * Collapse long text to a preview: keep the first (head) or last (tail)
+ * N lines and append a hint line, mirroring pi's built-in tool outputs.
+ * Pure string logic — no pi imports here. Content that already fits
+ * within limitLines (or any expanded input) passes through unchanged.
+ */
+export function collapsePreview(text: string, opts: CollapsePreviewOptions): CollapsePreviewResult {
+	const limitLines = opts.limitLines ?? 10;
+	if (opts.expanded) return { text, hiddenLines: 0 };
+	const lines = text.split("\n");
+	if (lines.length <= limitLines) return { text, hiddenLines: 0 };
+	const hiddenLines = lines.length - limitLines;
+	const hint = opts.hint ? ", " + opts.hint : "";
+	if (opts.mode === "head") {
+		const shown = lines.slice(0, limitLines).join("\n");
+		return { text: `${shown}\n... (${hiddenLines} more lines${hint})`, hiddenLines };
+	}
+	const shown = lines.slice(lines.length - limitLines).join("\n");
+	return { text: `... (${hiddenLines} earlier lines${hint})\n${shown}`, hiddenLines };
+}
+
 /** The slice of the tool execution context the tool needs. */
 export interface ToolContext {
 	/** Parent working directory — the child shares the project environment. */

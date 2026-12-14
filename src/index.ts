@@ -11,11 +11,14 @@
  * without the Pi runtime; this file only wires the tool to the extension API.
  */
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import { getMarkdownTheme, keyHint } from "@mariozechner/pi-coding-agent";
 import { StringEnum } from "@mariozechner/pi-ai";
-import { Text } from "@mariozechner/pi-tui";
+import { Markdown, Text } from "@mariozechner/pi-tui";
 import { Type } from "typebox";
-import { runDelegateTask } from "./tool.js";
+import { collapsePreview, runDelegateTask } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
+
+const SEPARATOR = "────────────────────\n";
 
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
@@ -56,14 +59,35 @@ export default function (pi: ExtensionAPI) {
 			} else {
 				label = "Delegate";
 			}
-			text.setText("────────────────────\n" + theme.fg("toolTitle", theme.bold(label)) + ": " + task);
+			text.setText(SEPARATOR + theme.fg("toolTitle", theme.bold(label)) + ": " + task);
 			return text;
 		},
-		renderResult(result, _options, _theme, context) {
-			const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
+		renderResult(result, options, _theme, context) {
 			const first = result.content[0];
 			const content = first?.type === "text" ? first.text : "";
-			text.setText("────────────────────\n" + content);
+			// options carries the render state; fall back to context for safety.
+			const isPartial = options?.isPartial ?? context.isPartial;
+			const expanded = options?.expanded ?? context.expanded;
+			const hint = keyHint("app.tools.expand", "to expand");
+			// Final result, expanded: render as Markdown so fenced code is
+			// syntax highlighted (highlightCode comes via getMarkdownTheme).
+			if (!isPartial && expanded && content) {
+				return new Markdown(SEPARATOR + content, 0, 0, getMarkdownTheme());
+			}
+			// lastComponent may be a Markdown from an expanded final render,
+			// so only reuse it when it is actually a Text.
+			const last = context.lastComponent;
+			const text = last instanceof Text ? last : new Text("", 0, 0);
+			if (isPartial) {
+				// Live child transcript (cumulative plain text): plain Text,
+				// showing the last lines when collapsed.
+				const preview = collapsePreview(content, { expanded, mode: "tail", hint });
+				text.setText(SEPARATOR + preview.text);
+				return text;
+			}
+			// Final result, collapsed (or too short to truncate): plain Text.
+			const preview = collapsePreview(content, { expanded, mode: "head", hint });
+			text.setText(SEPARATOR + preview.text);
 			return text;
 		},
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
