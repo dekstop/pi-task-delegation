@@ -15,8 +15,9 @@ import { getMarkdownTheme, keyHint } from "@mariozechner/pi-coding-agent";
 import { StringEnum } from "@mariozechner/pi-ai";
 import { Markdown, Text } from "@mariozechner/pi-tui";
 import { Type } from "typebox";
-import { collapsePreview, runDelegateTask } from "./tool.js";
+import { collapsePreview, runDelegateTask, routeDelegateInput, shortIdFor } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
+import { getDelegate, runningIds } from "./registry.js";
 
 const SEPARATOR = "────────────────────\n";
 
@@ -56,13 +57,14 @@ export default function (pi: ExtensionAPI) {
 			const task = typeof args?.task === "string" ? args.task : "";
 			const scope = args?.scope ?? "project";
 			const scratch = args?.scratch;
+			const id = shortIdFor(context.toolCallId);
 			let label: string;
 			if (scope === "isolated") {
 				label = scratch === "retain" ? "Isolated delegate (scratch retained)" : "Isolated delegate";
 			} else {
 				label = "Delegate";
 			}
-			text.setText(SEPARATOR + theme.fg("toolTitle", theme.bold(label)) + ": " + task);
+			text.setText(SEPARATOR + theme.fg("toolTitle", theme.bold(`${label} [${id}]`)) + ": " + task);
 			return text;
 		},
 		renderResult(result, options, _theme, context) {
@@ -93,13 +95,14 @@ export default function (pi: ExtensionAPI) {
 			text.setText(SEPARATOR + preview.text);
 			return text;
 		},
-		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const toolParams: DelegateToolParams = {
 				task: params.task,
 				scope: params.scope,
 				scratch: params.scratch,
 			};
 			const outcome = await runDelegateTask(
+				toolCallId,
 				toolParams,
 				{ cwd: ctx.cwd },
 				{
@@ -118,6 +121,33 @@ export default function (pi: ExtensionAPI) {
 			// `details` is required by AgentToolResult; we have no structured
 			// payload to render, so undefined (same as the built-in write tool).
 			return { content: [{ type: "text", text: outcome.text }], details: undefined };
+		},
+	});
+
+	pi.registerCommand("delegate", {
+		description:
+			"Send a steering message to a running delegate: '/delegate <message>' (single running) or '/delegate <id> <message>'.",
+		getArgumentCompletions: (prefix) => {
+			const matches = runningIds().filter((id) => id.startsWith(prefix));
+			return matches.length > 0 ? matches.map((id) => ({ value: id, label: id })) : null;
+		},
+		async handler(args, ctx) {
+			const routing = routeDelegateInput(args, runningIds());
+			if (routing.kind === "error") {
+				ctx.ui.notify(routing.message, "error");
+				return;
+			}
+			const handle = getDelegate(routing.id);
+			if (!handle) {
+				ctx.ui.notify("Delegate finished before the message was delivered.", "error");
+				return;
+			}
+			try {
+				await handle.steer(routing.message);
+				ctx.ui.notify(`Sent to delegate ${routing.id}.`, "info");
+			} catch {
+				ctx.ui.notify("Delegate finished before the message was delivered.", "error");
+			}
 		},
 	});
 }

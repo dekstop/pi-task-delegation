@@ -218,6 +218,13 @@ export interface ExecuteOptions {
 	 * channel — the parent forwards it verbatim to its TUI.
 	 */
 	onStatus?: (status: string) => void;
+	/**
+	 * Called once the child session is created (before the task prompt runs),
+	 * with a handle exposing the session's steer(), so the caller can send
+	 * steering messages to the running delegate. A throwing hook must not
+	 * kill the child run.
+	 */
+	onSessionReady?: (handle: { steer: (text: string) => Promise<void> }) => void;
 }
 
 export interface ChildResult {
@@ -254,6 +261,7 @@ export async function executeChildTask(
 		scratchConfig,
 		signal,
 		onStatus,
+		onSessionReady,
 	} = options;
 
 	const emit = (status: string) => {
@@ -333,6 +341,16 @@ export async function executeChildTask(
 			tools: ["read", "bash", "edit", "write"],
 		});
 		session = created.session;
+
+		// Expose the child's steer() to the caller (registry) as soon as the
+		// session exists. Guarded: a hook failure must not kill the run.
+		if (onSessionReady) {
+			try {
+				onSessionReady({ steer: (text: string) => session.steer(text) });
+			} catch (err) {
+				console.error("[pi-task-delegation] onSessionReady failed:", err);
+			}
+		}
 
 		// 6. Propagate parent abort to the child.
 		if (signal) {

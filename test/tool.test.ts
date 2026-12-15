@@ -44,6 +44,7 @@ describe("runDelegateTask (SDK-free paths)", () => {
 		const controller = new AbortController();
 		controller.abort();
 		const outcome = await runDelegateTask(
+			"call-1",
 			{ task: "do a thing" },
 			{ cwd: "/tmp" },
 			{ signal: controller.signal },
@@ -57,6 +58,7 @@ describe("runDelegateTask (SDK-free paths)", () => {
 		const controller = new AbortController();
 		controller.abort();
 		await runDelegateTask(
+			"call-1",
 			{ task: "do a thing" },
 			{ cwd: "/tmp" },
 			{ signal: controller.signal, onStatus: (s) => statuses.push(s) },
@@ -68,6 +70,7 @@ describe("runDelegateTask (SDK-free paths)", () => {
 		const controller = new AbortController();
 		controller.abort();
 		const outcome = await runDelegateTask(
+			"call-1",
 			{ task: "do a thing" },
 			{ cwd: "/tmp" },
 			{ signal: controller.signal },
@@ -80,6 +83,7 @@ describe("runDelegateTask (SDK-free paths)", () => {
 		const controller = new AbortController();
 		controller.abort();
 		const outcome = await runDelegateTask(
+			"call-1",
 			{ task: "do a thing", scope: "isolated" },
 			{ cwd: "/tmp" },
 			{ signal: controller.signal },

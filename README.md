@@ -64,6 +64,15 @@ Multiple `delegate` calls emitted in a single response run in **parallel** — e
 
 Caveat: Pi serialises `edit`/`write` calls to the same file process-wide, but concurrent `bash` commands (git, builds, tests) are not serialised, and logical races remain possible. For parallel work, give each project-scoped delegate a disjoint set of files, or prefer `isolated` scope where feasible.
 
+## Steering a running delegate
+
+Each running delegate has a short, deterministic ID (e.g. `k3f9`), shown in its row title: `Delegate [k3f9]: <task>`. The `/delegate` command sends a steering message to a running delegate — it queues a user message that the delegate receives after its current turn's tool calls, without disturbing the main session:
+
+- `/delegate <message>` — send to the only running delegate (errors if zero or several are running).
+- `/delegate <id> <message>` — send to a specific running delegate (running IDs are autocompleted). With several delegates running, this form is required.
+
+The command reports an error if no delegate is running or if the delegate finished before the message was delivered.
+
 ## Viewing delegate output
 
 Long output is collapsed by default; `ctrl+o` (the global Pi expand shortcut) reveals it. The renderer adapts to the delegate's state:

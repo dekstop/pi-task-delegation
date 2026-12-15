@@ -6,8 +6,9 @@
  * at runtime, not installed locally). This module imports only ./executor.js
  * and node:crypto.
  */
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { executeChildTask, type ChildResult } from "./executor.js";
+import { getDelegate, registerDelegate, unregisterDelegate } from "./registry.js";
 
 /** Validated tool parameters. */
 export interface DelegateToolParams {
@@ -114,24 +115,113 @@ export interface RunOptions {
 }
 
 /**
- * Run a single delegated task: generate a task id, call executeChildTask,
- * and map the ChildResult to text. Never throws — failures are returned in
- * the ToolOutcome so the caller (index.ts) can surface them via a thrown
+ * Run a single delegated task: derive the deterministic task id from the
+ * tool call id, call executeChildTask, and map the ChildResult to text.
+ * The child's steer handle is registered in the registry while the run is
+ * active (so /delegate can route steering messages to it) and unregistered
+ * on every exit path. Never throws — failures are returned in the
+ * ToolOutcome so the caller (index.ts) can surface them via a thrown
  * error (which is how the SDK sets isError).
  */
 export async function runDelegateTask(
+	toolCallId: string,
 	params: DelegateToolParams,
 	ctx: ToolContext,
 	options: RunOptions = {},
 ): Promise<ToolOutcome> {
 	const scope = params.scope ?? "project";
-	const result = await executeChildTask(params.task, {
-		taskId: randomUUID(),
-		cwd: ctx.cwd,
-		scope,
-		scratchLifecycle: scope === "isolated" ? (params.scratch ?? "ephemeral") : undefined,
-		signal: options.signal,
-		onStatus: options.onStatus,
-	});
-	return { ok: result.ok, text: mapChildResultToText(result) };
+	const id = shortIdFor(toolCallId);
+	let registeredKey: string | undefined;
+	try {
+		const result = await executeChildTask(params.task, {
+			taskId: id,
+			cwd: ctx.cwd,
+			scope,
+			scratchLifecycle: scope === "isolated" ? (params.scratch ?? "ephemeral") : undefined,
+			signal: options.signal,
+			onStatus: options.onStatus,
+			onSessionReady: (handle) => {
+				// Collision fallback: a 5-char id collision is practically
+				// unreachable (~1 in 24M pairs; see shortIdFor), but if it
+				// happens, suffix the registry key so the second delegate is
+				// still steerable. The scratch key stays the base id — also
+				// practically unreachable.
+				let key = id;
+				if (getDelegate(key)) {
+					key = `${id}-2`;
+					console.warn("[pi-task-delegation] delegate id collision; using suffixed registry key", key);
+				}
+				registerDelegate(key, handle);
+				registeredKey = key;
+			},
+		});
+		return { ok: result.ok, text: mapChildResultToText(result) };
+	} finally {
+		if (registeredKey) unregisterDelegate(registeredKey);
+	}
+}
+
+/**
+ * Unambiguous lowercase alphabet for delegate ids (Crockford-style):
+ * digits 2-9 plus a-z minus i, l, o, u (visually ambiguous). 30 chars.
+ */
+const ID_ALPHABET = "23456789abcdefghjkmnpqrstvwxyz";
+const ID_LENGTH = 5;
+
+/**
+ * Deterministic 5-char id derived from the tool call id: SHA-256, with the
+ * first bytes mapped onto the unambiguous alphabet. Stable across renders
+ * of the same tool call, safe as a directory/registry key. 30^5 ≈ 24.3M
+ * ids — collision-resistant in practice (see runDelegateTask's fallback).
+ */
+export function shortIdFor(toolCallId: string): string {
+	const digest = createHash("sha256").update(toolCallId).digest();
+	let id = "";
+	for (let i = 0; i < ID_LENGTH; i++) {
+		id += ID_ALPHABET[digest[i] % ID_ALPHABET.length];
+	}
+	return id;
+}
+
+/** Result of routing a /delegate command's argument text. */
+export type DelegateRouting =
+	| { kind: "routed"; id: string; message: string }
+	| { kind: "error"; message: string };
+
+/**
+ * Route the argument text of the /delegate command to a running delegate.
+ * Pure: no I/O, no registry access — the caller passes the running ids.
+ *
+ * - No running delegates → usage error.
+ * - First token exactly matches a running id → route to it; the remainder
+ *   is the message (empty remainder → usage error).
+ * - Exactly one running delegate → route to it with the whole input.
+ * - Multiple running, first token not a known id → descriptive error
+ *   listing the running ids.
+ */
+export function routeDelegateInput(input: string, running: string[]): DelegateRouting {
+	const ids = running.filter(Boolean);
+	if (ids.length === 0) {
+		return { kind: "error", message: "No delegates are running." };
+	}
+	const trimmed = input.trim();
+	if (!trimmed) {
+		return { kind: "error", message: "Usage: /delegate <message> or /delegate <id> <message>" };
+	}
+	const firstSpace = trimmed.search(/\s/);
+	const firstToken = firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace);
+	if (ids.includes(firstToken)) {
+		const message = firstSpace === -1 ? "" : trimmed.slice(firstSpace + 1).trim();
+		if (!message) {
+			return { kind: "error", message: `Missing message for delegate ${firstToken}. Usage: /delegate ${firstToken} <message>` };
+		}
+		return { kind: "routed", id: firstToken, message };
+	}
+	if (ids.length === 1) {
+		return { kind: "routed", id: ids[0], message: trimmed };
+	}
+	return {
+		kind: "error",
+		message: `Multiple delegates are running (${ids.join(", ")}). Usage: /delegate <id> <message>`,
+	};
 }
