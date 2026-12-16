@@ -23,6 +23,29 @@ export interface DelegateToolParams {
 	scratch?: "ephemeral" | "retain";
 }
 
+/** Default number of lines the collapsed previews keep. */
+export const PREVIEW_LIMIT_LINES = 10;
+
+/** The result of tailLines (see below). */
+export interface TailLinesResult {
+	/** The last `limitLines` logical lines (the whole text if shorter). */
+	tail: string;
+	/** Number of lines hidden above the tail (0 when unchanged). */
+	hiddenLines: number;
+}
+
+/**
+ * Split off the tail window of a text: the last `limitLines` logical lines,
+ * plus how many lines sit above them. Pure string logic — no wrapping:
+ * the live preview wraps the tail at its render width and then keeps the
+ * last N *visual* rows (see PreviewText), so the row cap is applied there.
+ */
+export function tailLines(text: string, limitLines: number): TailLinesResult {
+	const lines = text.split("\n");
+	if (lines.length <= limitLines) return { tail: text, hiddenLines: 0 };
+	return { tail: lines.slice(lines.length - limitLines).join("\n"), hiddenLines: lines.length - limitLines };
+}
+
 /** Options for collapsePreview (see below). */
 export interface CollapsePreviewOptions {
 	/** If true, the text is returned unchanged. Default: false. */
@@ -50,7 +73,7 @@ export interface CollapsePreviewResult {
  * within limitLines (or any expanded input) passes through unchanged.
  */
 export function collapsePreview(text: string, opts: CollapsePreviewOptions): CollapsePreviewResult {
-	const limitLines = opts.limitLines ?? 10;
+	const limitLines = opts.limitLines ?? PREVIEW_LIMIT_LINES;
 	if (opts.expanded) return { text, hiddenLines: 0 };
 	const lines = text.split("\n");
 	if (lines.length <= limitLines) return { text, hiddenLines: 0 };
@@ -60,8 +83,8 @@ export function collapsePreview(text: string, opts: CollapsePreviewOptions): Col
 		const shown = lines.slice(0, limitLines).join("\n");
 		return { text: `${shown}\n... (${hiddenLines} more lines${hint})`, hiddenLines };
 	}
-	const shown = lines.slice(lines.length - limitLines).join("\n");
-	return { text: `... (${hiddenLines} earlier lines${hint})\n${shown}`, hiddenLines };
+	const { tail } = tailLines(text, limitLines);
+	return { text: `... (${hiddenLines} earlier lines${hint})\n${tail}`, hiddenLines };
 }
 
 /** The slice of the tool execution context the tool needs. */

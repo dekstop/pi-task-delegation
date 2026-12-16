@@ -1,37 +1,46 @@
 /**
- * Stable-height preview text component.
+ * Preview text component for the delegate output area.
  *
- * Why: pi-tui's differential renderer never re-anchors content downwards
- * when a frame shrinks — `previousViewportTop` is a high-water ratchet, and
- * shrink frames clear the extra lines in place without pulling the remaining
- * content back to the screen bottom. Every rendered area that shrinks
- * therefore leaves blank lines at the bottom of the terminal: the whole TUI
- * drifts upward over time. The delegate preview shrinks repeatedly during a
- * run (the 10-line tail window slides, the final "done" status replaces the
- * transcript, the collapsed final result replaces a taller live preview).
+ * The live preview wraps its body at the render width and shows only the
+ * last `visibleRowLimit` wrapped rows, with an optional header (the
+ * separator + "... (x earlier lines)" hint) always rendered above them.
+ * Capping *visual* rows is what keeps the panel stable: the delegate
+ * transcript only grows, so the body height climbs to the cap and then
+ * stays pinned — the panel never shrinks mid-run. That matters because
+ * pi-tui's differential renderer cannot re-anchor content on shrink
+ * frames (`previousViewportTop` is a high-water ratchet; tracked upstream,
+ * see .pi/tasks T-021). An earlier high-water height workaround removed
+ * the shrinks but left blank padding lines inside the tool output
+ * background; with the visual-row cap there is nothing to pad — every
+ * render is at the panel's natural height.
  *
- * This component removes those shrink events: it wraps the text at the
- * width it is given and renders it at a high-water height — the largest
- * wrapped line count seen so far — padding shorter renders with blank lines
- * (the surrounding Box paints its background onto blank lines too, so the
- * panel looks stable). Height is monotonic at a fixed width, so the frame
- * never shrinks and the TUI cannot drift.
- *
- * Reuse one instance across the live (partial) renders so the high-water
- * carries through the run; the caller starts a fresh instance for the final
- * result, which then renders at its natural height (the completion shrink is
- * acceptable — the session continues and the vertical space fills back in).
+ * The collapsed final result reuses the component without a cap and
+ * renders at its natural height — once the final result lands, the
+ * session is under way again and any freed vertical space fills in.
  */
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@mariozechner/pi-tui";
 
 export class PreviewText implements Component {
-	private text = "";
-	/** High-water wrapped line count at `renderedWidth`. */
-	private highWater = 0;
-	private renderedWidth = 0;
+	private header = "";
+	private body = "";
+	private visibleRowLimit: number | undefined;
+
+	/** Line(s) rendered above the body (separator, collapse hint). Never capped. */
+	setHeader(header: string): void {
+		this.header = header;
+	}
 
 	setText(text: string): void {
-		this.text = text;
+		this.body = text;
+	}
+
+	/**
+	 * Show only the last N wrapped body rows. Used for the live preview,
+	 * where the capped height must stay monotonic as the transcript grows.
+	 * `undefined` renders the body at its natural (wrapped) height.
+	 */
+	setVisibleRowLimit(limit: number | undefined): void {
+		this.visibleRowLimit = limit;
 	}
 
 	invalidate(): void {
@@ -40,27 +49,17 @@ export class PreviewText implements Component {
 
 	render(width: number): string[] {
 		const contentWidth = Math.max(1, width);
-		// A width change means the TUI performs a full re-render (which
-		// re-anchors the viewport), so resetting the high-water is safe and
-		// keeps the panel sized for the new width.
-		if (contentWidth !== this.renderedWidth) {
-			this.renderedWidth = contentWidth;
-			this.highWater = 0;
-		}
 		// Tabs would otherwise defeat width tracking; mirror Text's normalisation.
-		const normalized = this.text.replace(/\t/g, "   ");
-		const wrapped = wrapTextWithAnsi(normalized, contentWidth);
-		if (wrapped.length > this.highWater) {
-			this.highWater = wrapped.length;
+		const wrap = (text: string) => wrapTextWithAnsi(text.replace(/\t/g, "   "), contentWidth);
+		const lines = this.header ? wrap(this.header) : [];
+		let body = wrap(this.body);
+		if (this.visibleRowLimit !== undefined && body.length > this.visibleRowLimit) {
+			body = body.slice(body.length - this.visibleRowLimit);
 		}
-		const lines: string[] = [];
-		for (let i = 0; i < this.highWater; i++) {
-			const line = i < wrapped.length ? wrapped[i] : "";
-			// wrapTextWithAnsi keeps lines within `width` (it breaks over-long
-			// words); truncate defensively anyway — the TUI hard-crashes on
-			// overflow. Empty ellipsis: never replace fitting content.
-			lines.push(visibleWidth(line) > contentWidth ? truncateToWidth(line, contentWidth, "") : line);
-		}
-		return lines;
+		lines.push(...body);
+		// wrapTextWithAnsi keeps lines within `width` (it breaks over-long
+		// words); truncate defensively anyway — the TUI hard-crashes on
+		// overflow. Empty ellipsis: never replace fitting content.
+		return lines.map((line) => (visibleWidth(line) > contentWidth ? truncateToWidth(line, contentWidth, "") : line));
 	}
 }

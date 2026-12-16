@@ -79,13 +79,13 @@ Long output is collapsed by default; `ctrl+o` (the global Pi expand shortcut) re
 
 | State | Rendering | Syntax highlighting |
 |-------|-----------|---------------------|
-| Live transcript (while running) | Plain text, collapsed to the last 10 lines | No |
+| Live transcript (while running) | Plain text, last 10 *visual* (post-wrap) rows under a separator + hint | No |
 | Final result, collapsed | Plain text, collapsed to the first 10 lines | No |
 | Final result, expanded (`ctrl+o`) | Markdown (`getMarkdownTheme()`) | Yes — fenced code blocks |
 
 Highlighting is deliberately limited to the expanded final result: the live transcript is a plain-text buffer (tool-call prefixes, tool output, assistant text) rather than Markdown, and fenced blocks are usually unclosed mid-stream. This mirrors Pi's built-in tools (`bash` never highlights; `read` does).
 
-The live transcript renders at a stable height: the panel grows to its high-water mark and never shrinks mid-run, so the TUI does not drift upward with blank lines at the bottom of the terminal (Pi's differential renderer does not re-anchor content after a frame shrinks). The final result renders at its natural height; the shrink when the delegate completes is harmless, as the session continues and the vertical space fills back in.
+The live transcript is capped at the last 10 *visual* rows: the transcript is tailed to 10 logical lines, wrapped at the panel width, and only the last 10 wrapped rows are kept, under the separator and `... (x earlier lines)` hint. Because the delegate transcript only grows and the cap is tail-anchored, the panel height climbs to the cap and then stays pinned — it never shrinks mid-run. That keeps the TUI stable (Pi's differential renderer does not re-anchor content after a frame shrinks — tracked upstream) and leaves no blank lines inside the output background. The final result renders at its natural height; the shrink when the delegate completes is harmless, as the session continues and the vertical space fills back in.
 
 ## Setup
 

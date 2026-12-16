@@ -16,11 +16,12 @@ import { StringEnum } from "@mariozechner/pi-ai";
 import { Markdown, Text } from "@mariozechner/pi-tui";
 import { Type } from "typebox";
 import { PreviewText } from "./preview.js";
-import { collapsePreview, runDelegateTask, routeDelegateInput, shortIdFor } from "./tool.js";
+import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, tailLines } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
 import { getDelegate, runningIds } from "./registry.js";
 
-const SEPARATOR = "────────────────────\n";
+const SEPARATOR_LINE = "────────────────────";
+const SEPARATOR = SEPARATOR_LINE + "\n";
 
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
@@ -80,19 +81,37 @@ export default function (pi: ExtensionAPI) {
 			if (!isPartial && expanded && content) {
 				return new Markdown(SEPARATOR + content, 0, 0, getMarkdownTheme());
 			}
-			// Collapsed live transcript (tail) and final result (head).
-			// While running, reuse the component instance so the preview grows
-			// to a high-water height and never shrinks mid-run — a shrinking
-			// panel makes the TUI drift upward (see src/preview.ts). On
-			// completion, start fresh: the final result renders at its natural
-			// height; the resulting shrink is fine (the session continues and
-			// the vertical space fills back in). lastComponent may be a
-			// Markdown from an expanded final render, so only reuse a
-			// PreviewText emitted during the partial phase.
+			// Reuse the live preview component instance across the run; start
+			// fresh for the final result, which renders at its natural height —
+			// once the result lands the session continues and the vertical space
+			// fills back in. lastComponent may be a Markdown from an expanded
+			// final render, so only reuse a PreviewText emitted during the
+			// partial phase.
 			const last = context.lastComponent;
 			const previewComponent = isPartial && last instanceof PreviewText ? last : new PreviewText();
-			const preview = collapsePreview(content, { expanded, mode: isPartial ? "tail" : "head", hint });
-			previewComponent.setText(SEPARATOR + preview.text);
+			if (isPartial) {
+				// Live preview: tail the transcript, then wrap at the render
+				// width and keep the last PREVIEW_LIMIT_LINES *visual* rows
+				// under the header, so the panel height is monotonic (see
+				// preview.ts). Expanded shows the whole transcript, uncapped.
+				if (expanded) {
+					previewComponent.setHeader(SEPARATOR_LINE);
+					previewComponent.setText(content);
+					previewComponent.setVisibleRowLimit(undefined);
+				} else {
+					const { tail, hiddenLines } = tailLines(content, PREVIEW_LIMIT_LINES);
+					const hintLine = hiddenLines > 0 ? `... (${hiddenLines} earlier lines${hint ? ", " + hint : ""})` : "";
+					previewComponent.setHeader(hintLine ? `${SEPARATOR_LINE}\n${hintLine}` : SEPARATOR_LINE);
+					previewComponent.setText(tail);
+					previewComponent.setVisibleRowLimit(PREVIEW_LIMIT_LINES);
+				}
+			} else {
+				// Collapsed final result: the first lines of the final text.
+				const preview = collapsePreview(content, { expanded, mode: "head", hint });
+				previewComponent.setHeader("");
+				previewComponent.setText(SEPARATOR + preview.text);
+				previewComponent.setVisibleRowLimit(undefined);
+			}
 			return previewComponent;
 		},
 		async execute(toolCallId, params, signal, onUpdate, ctx) {

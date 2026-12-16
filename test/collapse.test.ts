@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collapsePreview } from "../src/tool.js";
+import { collapsePreview, PREVIEW_LIMIT_LINES, tailLines } from "../src/tool.js";
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
 
@@ -53,5 +53,34 @@ describe("collapsePreview", () => {
 		expect(result.text.startsWith("... (2 earlier lines)\n")).toBe(true);
 		expect(result.text).not.toContain(", )");
 		expect(result.hiddenLines).toBe(2);
+	});
+});
+
+describe("tailLines", () => {
+	it("passes short text through with nothing hidden", () => {
+		const text = lines(5);
+		expect(tailLines(text, PREVIEW_LIMIT_LINES)).toEqual({ tail: text, hiddenLines: 0 });
+	});
+
+	it("keeps the last limitLines lines and counts the hidden ones", () => {
+		expect(tailLines(lines(15), PREVIEW_LIMIT_LINES)).toEqual({
+			tail: lines(15).split("\n").slice(5).join("\n"),
+			hiddenLines: 5,
+		});
+		const result = tailLines(lines(15), PREVIEW_LIMIT_LINES);
+		expect(result.tail.split("\n")).toEqual(Array.from({ length: 10 }, (_, i) => `line ${i + 6}`));
+	});
+
+	it("has nothing hidden at exactly the limit", () => {
+		const text = lines(10);
+		expect(tailLines(text, PREVIEW_LIMIT_LINES)).toEqual({ tail: text, hiddenLines: 0 });
+	});
+
+	it("treats empty text as one empty line", () => {
+		expect(tailLines("", PREVIEW_LIMIT_LINES)).toEqual({ tail: "", hiddenLines: 0 });
+	});
+
+	it("honours a custom limit", () => {
+		expect(tailLines(lines(8), 3)).toEqual({ tail: "line 6\nline 7\nline 8", hiddenLines: 5 });
 	});
 });

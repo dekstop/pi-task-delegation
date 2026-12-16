@@ -1,10 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { visibleWidth } from "@mariozechner/pi-tui";
 import { PreviewText } from "../src/preview.js";
-import { collapsePreview } from "../src/tool.js";
+import { PREVIEW_LIMIT_LINES, tailLines } from "../src/tool.js";
 
 const WIDTH = 40;
-const SEPARATOR = "─".repeat(20) + "\n";
+const SEPARATOR_LINE = "─".repeat(20);
+
+/**
+ * Mirror of the live-preview wiring in index.ts renderResult: tail the
+ * logical lines, put the separator + hint in the header, cap the wrapped
+ * body at PREVIEW_LIMIT_LINES visual rows. Returns the rendered height.
+ */
+function renderLivePreview(comp: PreviewText, live: string, hint = "ctrl+o to expand"): number {
+	const { tail, hiddenLines } = tailLines(live, PREVIEW_LIMIT_LINES);
+	const hintLine = hiddenLines > 0 ? `... (${hiddenLines} earlier lines, ${hint})` : "";
+	comp.setHeader(hintLine ? `${SEPARATOR_LINE}\n${hintLine}` : SEPARATOR_LINE);
+	comp.setText(tail);
+	comp.setVisibleRowLimit(PREVIEW_LIMIT_LINES);
+	return comp.render(WIDTH).length;
+}
 
 describe("PreviewText", () => {
 	it("wraps long lines to fit the width", () => {
@@ -19,7 +33,7 @@ describe("PreviewText", () => {
 		expect(words.filter((w) => w === "alpha")).toHaveLength(12);
 	});
 
-	it("renders at least one line for empty text", () => {
+	it("renders at least one line for an empty body", () => {
 		const comp = new PreviewText();
 		comp.setText("");
 		expect(comp.render(WIDTH)).toEqual([""]);
@@ -33,113 +47,139 @@ describe("PreviewText", () => {
 		expect(lines.join("")).toContain("a   b");
 	});
 
-	it("grows the high-water when content gets longer", () => {
+	it("renders the body at its natural height when uncapped (final result)", () => {
 		const comp = new PreviewText();
-		comp.setText("one\ntwo");
-		const short = comp.render(WIDTH);
-		comp.setText(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n"));
-		const long = comp.render(WIDTH);
-		expect(long.length).toBeGreaterThan(short.length);
-		// A fresh component with the long text renders the same height.
-		const fresh = new PreviewText();
-		fresh.setText(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n"));
-		expect(fresh.render(WIDTH)).toEqual(long);
+		comp.setText(Array.from({ length: 25 }, (_, i) => `line ${i}`).join("\n"));
+		const lines = comp.render(WIDTH);
+		expect(lines).toHaveLength(25);
+		expect(lines[0]).toBe("line 0");
 	});
 
-	it("pads shorter content up to the high-water (never shrinks mid-run)", () => {
+	it("caps the body to the last N visual rows, tail-anchored", () => {
 		const comp = new PreviewText();
-		comp.setText(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n"));
-		const tall = comp.render(WIDTH);
-		comp.setText("one\ntwo");
-		const short = comp.render(WIDTH);
-		expect(short.length).toBe(tall.length);
-		expect(short[0]).toBe("one");
-		expect(short[1]).toBe("two");
-		for (const line of short.slice(2)) {
-			expect(line).toBe("");
+		comp.setText(Array.from({ length: 25 }, (_, i) => `line ${i}`).join("\n"));
+		comp.setVisibleRowLimit(10);
+		const lines = comp.render(WIDTH);
+		expect(lines).toHaveLength(10);
+		expect(lines[0]).toBe("line 15");
+		expect(lines[9]).toBe("line 24");
+	});
+
+	it("caps visual rows, not logical lines (long lines wrap past the cap)", () => {
+		// 4 logical lines wrapping to 3 rows each at WIDTH=40 → 12 rows.
+		const comp = new PreviewText();
+		comp.setText(Array.from({ length: 4 }, () => "q".repeat(90)).join("\n"));
+		comp.setVisibleRowLimit(10);
+		const lines = comp.render(WIDTH);
+		expect(lines).toHaveLength(10);
+		for (const line of lines) {
+			expect(line).toMatch(/^q+$/);
 		}
 	});
 
-	it("keeps wrapped content top-aligned when padded", () => {
+	it("renders the header above the body, uncapped", () => {
 		const comp = new PreviewText();
-		comp.setText("x".repeat(90)); // wraps to 3 lines at WIDTH=40
-		comp.render(WIDTH);
-		comp.setText("short");
+		comp.setHeader(`${SEPARATOR_LINE}\n... (15 earlier lines)`);
+		comp.setText(Array.from({ length: 25 }, (_, i) => `line ${i}`).join("\n"));
+		comp.setVisibleRowLimit(10);
 		const lines = comp.render(WIDTH);
-		expect(lines.length).toBe(3);
-		expect(visibleWidth(lines[0])).toBeGreaterThan(0);
-		expect(lines[1]).toBe("");
-		expect(lines[2]).toBe("");
+		expect(lines).toHaveLength(12);
+		expect(lines[0]).toBe(SEPARATOR_LINE);
+		expect(lines[1]).toBe("... (15 earlier lines)");
+		expect(lines[11]).toBe("line 24");
 	});
 
-	it("resets the high-water when the width changes", () => {
-		const longLine = "q".repeat(80); // wraps to 2 rows at WIDTH=40, 1 row at 200
-		const text = Array.from({ length: 20 }, () => longLine).join("\n");
+	it("wraps a long header at narrow widths", () => {
 		const comp = new PreviewText();
-		comp.setText(text);
-		const narrow = comp.render(WIDTH);
-		comp.setText(text);
-		const wide = comp.render(200);
-		// At width 200 each logical line fits on one row; no stale padding.
-		expect(wide.length).toBe(20);
-		expect(narrow.length).toBe(40);
+		comp.setHeader("w".repeat(90)); // wraps to 3 rows at WIDTH=40
+		comp.setText("body");
+		const lines = comp.render(WIDTH);
+		expect(lines).toHaveLength(4);
+		expect(lines[3]).toBe("body");
 	});
 
 	it("never emits a line wider than the requested width (ANSI-safe)", () => {
 		const comp = new PreviewText();
+		comp.setHeader(`[31m${"h".repeat(90)}[0m`);
 		comp.setText(`[31mred [0m${"y".repeat(120)}[1m[32mgreen[0m`);
+		comp.setVisibleRowLimit(10);
 		for (const line of comp.render(WIDTH)) {
 			expect(visibleWidth(line)).toBeLessThanOrEqual(WIDTH);
 		}
+	});
+
+	it("renders at the natural height for the new width after a width change", () => {
+		// Width changes trigger a full re-render in the TUI; the component
+		// keeps no cross-width state, so each width renders naturally.
+		const text = Array.from({ length: 20 }, () => "q".repeat(80)).join("\n");
+		const comp = new PreviewText();
+		comp.setText(text);
+		expect(comp.render(WIDTH)).toHaveLength(40); // 80 chars → 2 rows at 40
+		expect(comp.render(200)).toHaveLength(20); // fits on one row
 	});
 });
 
 describe("PreviewText live-render stability", () => {
 	it("height never decreases at a fixed width across a simulated live stream", () => {
 		// Simulate the delegate live preview: cumulative transcript flushed
-		// repeatedly, collapsed to a sliding 10-line tail window. Mixed line
-		// lengths (some wrapping heavily) make the raw wrapped height
-		// oscillate; with the high-water stabiliser the rendered height is
-		// monotonic, so no shrink events reach the TUI mid-run.
+		// repeatedly, tailed to 10 logical lines, wrapped, and capped to the
+		// last 10 visual rows under the header. Because the cap is
+		// tail-anchored and every logical line wraps to at least one row,
+		// the body height climbs to the cap and then pins — no shrink
+		// events reach the TUI mid-run (unlike the old logical-line tail,
+		// whose wrapped height oscillated with the window contents).
 		const comp = new PreviewText();
 		let live = "";
 		let prevHeight = 0;
 		let growthEvents = 0;
 		for (let i = 0; i < 60; i++) {
 			live += (i % 3 === 0 ? `tool output chunk ${i} ` + "z".repeat(120) : `step ${i}`) + "\n";
-			const preview = collapsePreview(live, { expanded: false, mode: "tail", hint: "ctrl+o to expand" });
-			comp.setText(SEPARATOR + preview.text);
-			const height = comp.render(WIDTH).length;
+			const height = renderLivePreview(comp, live);
 			expect(height).toBeGreaterThanOrEqual(prevHeight);
 			if (height > prevHeight) growthEvents++;
 			prevHeight = height;
 		}
-		// Sanity: the stream really did grow the panel (not trivially stable).
+		// Sanity: the stream really did grow the panel (not trivially stable),
+		// and the cap pinned the body rather than running away.
 		expect(growthEvents).toBeGreaterThan(0);
 		expect(prevHeight).toBeGreaterThan(1);
+		expect(prevHeight).toBeLessThanOrEqual(1 + 2 + PREVIEW_LIMIT_LINES); // sep + hint (≤2 rows) + body cap
+		expect(comp.render(WIDTH).join("\n")).toContain("step 59");
+	});
+
+	it("the cap actually bites versus an uncapped render of the same window", () => {
+		const live = Array.from({ length: 40 }, (_, i) => `output ${i} ` + "w".repeat(60)).join("\n");
+		const capped = new PreviewText();
+		renderLivePreview(capped, live);
+		const cappedHeight = capped.render(WIDTH).length;
+
+		const uncapped = new PreviewText();
+		const { tail } = tailLines(live, PREVIEW_LIMIT_LINES);
+		uncapped.setText(tail); // same window, no cap
+		const uncappedHeight = uncapped.render(WIDTH).length;
+		expect(uncappedHeight).toBeGreaterThan(10); // window wraps well past the cap
+		expect(cappedHeight).toBeLessThan(uncappedHeight);
 	});
 
 	it("renders the final result at its natural height (completion shrink is fine)", () => {
 		// The wiring in index.ts starts a fresh component on completion, so
-		// the final result is not padded to the live phase's high-water. The
-		// resulting shrink is acceptable: the session continues and the
-		// vertical space fills back in.
+		// the final result is never padded or capped. The resulting shrink is
+		// acceptable: the session continues and the vertical space fills back
+		// in.
 		const live = new PreviewText();
 		let transcript = "";
 		for (let i = 0; i < 30; i++) {
 			transcript += `output ${i} ` + "w".repeat(100) + "\n";
-			const preview = collapsePreview(transcript, { expanded: false, mode: "tail", hint: "ctrl+o to expand" });
-			live.setText(SEPARATOR + preview.text);
-			live.render(WIDTH);
+			renderLivePreview(live, transcript);
 		}
 		const liveHeight = live.render(WIDTH).length;
 
 		const finalComponent = new PreviewText();
-		const finalPreview = collapsePreview("short final answer", { expanded: false, mode: "head", hint: "ctrl+o to expand" });
-		finalComponent.setText(SEPARATOR + finalPreview.text);
+		finalComponent.setHeader("");
+		finalComponent.setText(`${SEPARATOR_LINE}\nshort final answer`);
+		finalComponent.setVisibleRowLimit(undefined);
 		const finalLines = finalComponent.render(WIDTH);
-		// Natural height: separator + answer line, no padding.
-		expect(finalLines.length).toBe(2);
+		expect(finalLines).toHaveLength(2);
 		expect(finalLines[0]).toContain("─");
 		expect(finalLines[1]).toBe("short final answer");
 		expect(liveHeight).toBeGreaterThan(finalLines.length);
