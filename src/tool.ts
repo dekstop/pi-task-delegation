@@ -106,24 +106,33 @@ export interface ToolOutcome {
 /**
  * Map a ChildResult to the text shown to the parent LLM. Pure: no I/O.
  *
- * - ok:true  → the child's final assistant text; a retained scratch path is
- *   mentioned; a scratch cleanup failure is appended without obscuring the
+ * - ok:true  → the child's final assistant text (or an explicit note when
+ *   it produced none); a retained scratch path, the transcript log path,
+ *   and a scratch cleanup failure are appended without obscuring the
  *   main outcome.
- * - ok:false → a useful error message (scratch errors appended, not
- *   replacing the main error).
+ * - ok:false → a useful error message (transcript log path and scratch
+ *   errors appended, not replacing the main error).
  */
 export function mapChildResultToText(result: ChildResult): string {
+	// The transcript log is the only persistent record of the child's work
+	// (the session itself is in-memory); surface its path so the parent —
+	// or the user — can read the full transcript afterwards.
+	const transcriptLine = result.transcriptPath ? `[Delegate transcript: ${result.transcriptPath}]` : "";
 	if (result.ok) {
 		const lines: string[] = [];
-		if (result.output) lines.push(result.output);
-		if (result.scratchPath) lines.push(`Scratch retained at: ${result.scratchPath}`);
-		if (result.scratchError) lines.push(`Warning: scratch cleanup failed: ${result.scratchError}`);
 		// A completed child with no final text is now rare (context exhaustion
 		// is reported as a failure); keep an explicit, non-misleading message.
-		return lines.length > 0 ? lines.join("\n") : "(delegate completed without a final text response)";
+		lines.push(result.output || "(delegate completed without a final text response)");
+		if (result.scratchPath) lines.push(`Scratch retained at: ${result.scratchPath}`);
+		if (transcriptLine) lines.push(transcriptLine);
+		if (result.scratchError) lines.push(`Warning: scratch cleanup failed: ${result.scratchError}`);
+		return lines.join("\n");
 	}
 
 	const parts: string[] = [`Delegate failed: ${result.error ?? "unknown error"}`];
+	if (transcriptLine) {
+		parts.push(transcriptLine);
+	}
 	if (result.scratchError) {
 		parts.push(`Scratch error: ${result.scratchError}`);
 	}

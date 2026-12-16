@@ -21,6 +21,7 @@ import {
 	retainScratch,
 	type ScratchConfig,
 } from "./scratch.js";
+import { createTranscriptLog } from "./transcript-log.js";
 
 /**
  * Structural mirror of the Pi SDK message shapes, so the pure helpers stay
@@ -210,6 +211,12 @@ export interface ExecuteOptions {
 	 */
 	scratchLifecycle?: "ephemeral" | "retain";
 	scratchConfig?: ScratchConfig;
+	/**
+	 * Directory for the live-transcript log file
+	 * (`pi-delegate-<taskId>.log`). Default: os.tmpdir(). Tests pass an
+	 * override.
+	 */
+	transcriptLogDir?: string;
 	/** Parent abort signal; propagated to the child session. */
 	signal?: AbortSignal;
 	/**
@@ -241,6 +248,8 @@ export interface ChildResult {
 	scratchPath?: string;
 	/** Scratch cleanup failure message. */
 	scratchError?: string;
+	/** Persisted live-transcript log path, when the run produced a transcript. */
+	transcriptPath?: string;
 }
 
 /**
@@ -292,6 +301,11 @@ export async function executeChildTask(
 
 	emit("starting…");
 
+	// Live-transcript log: the only persistent record of the child's work
+	// (the session itself is in-memory). Created lazily on first content —
+	// runs that produce no transcript leave nothing on disk.
+	const transcriptLog = createTranscriptLog(taskId, { logDir: options.transcriptLogDir });
+
 	// 4–11.
 	let session: any = null;
 	let abortHandler: (() => void) | null = null;
@@ -310,6 +324,7 @@ export async function executeChildTask(
 		flushTimer = setTimeout(() => {
 			flushTimer = null;
 			emit(live);
+			transcriptLog.flush(live);
 		}, 100);
 	};
 	const clearFlushTimer = () => {
@@ -425,12 +440,20 @@ export async function executeChildTask(
 		// 7c. Final flush so the last chunk isn't lost.
 		clearFlushTimer();
 		if (live) emit(live);
+		transcriptLog.flush(live);
 
 		// 8. Snapshot the conversation (for final-message extraction).
 		messages = (session.messages ?? []).slice();
 	} catch (err) {
+		transcriptLog.finalize(`failed: ${toMessage(err)}`);
 		emit("done");
-		return { ok: false, scope, output: "", error: `failed to start child session: ${toMessage(err)}` };
+		return {
+			ok: false,
+			scope,
+			output: "",
+			error: `failed to start child session: ${toMessage(err)}`,
+			transcriptPath: transcriptLog.hasContent() ? transcriptLog.path : undefined,
+		};
 	} finally {
 		// 11. Always clean up.
 		unsubscribe?.();
@@ -478,6 +501,7 @@ export async function executeChildTask(
 	const output = extractFinalAssistantText(messages);
 	const finalized = finalizeChildOutcome({ classified, output, liveTranscript: live });
 	if (!finalized.ok) {
+		transcriptLog.finalize(`failed: ${finalized.error}`);
 		emit("done");
 		return {
 			ok: false,
@@ -485,6 +509,7 @@ export async function executeChildTask(
 			output: "",
 			error: finalized.error,
 			stopReason: classified.stopReason,
+			transcriptPath: transcriptLog.hasContent() ? transcriptLog.path : undefined,
 		};
 	}
 
@@ -501,6 +526,7 @@ export async function executeChildTask(
 		}
 	}
 
+	transcriptLog.finalize("finished");
 	emit("done");
 	return {
 		ok: true,
@@ -508,5 +534,6 @@ export async function executeChildTask(
 		output: finalized.output ?? "",
 		scratchPath: scratchResultPath,
 		scratchError,
+		transcriptPath: transcriptLog.hasContent() ? transcriptLog.path : undefined,
 	};
 }

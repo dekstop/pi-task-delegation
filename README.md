@@ -87,6 +87,8 @@ Highlighting is deliberately limited to the expanded final result: the live tran
 
 The live transcript is capped at the last 10 *visual* rows: the transcript is tailed to 10 logical lines, wrapped at the panel width, and only the last 10 wrapped rows are kept, under the separator and `... (x earlier lines)` hint. Because the delegate transcript only grows and the cap is tail-anchored, the panel height climbs to the cap and then stays pinned — it never shrinks mid-run. That keeps the TUI stable (Pi's differential renderer does not re-anchor content after a frame shrinks — tracked upstream) and leaves no blank lines inside the output background. The final result renders at its natural height; the shrink when the delegate completes is harmless, as the session continues and the vertical space fills back in.
 
+The delegate's live transcript (tool calls, tool output, assistant text) is written to `<tmpdir>/pi-delegate-<task-id>.log` as the run proceeds — the child session is in-memory, so this log is the only persistent record of what the delegate did. `tail -f` it while a delegate works, or read the whole story afterwards. The path is appended to the result as `[Delegate transcript: …]`, so the model can use it for follow-ups too. Nothing is written for runs that produce no transcript.
+
 ## Setup
 
 Optionally add something like the following to your project's `AGENTS.md` to instruct how delegates should be used on the current project:

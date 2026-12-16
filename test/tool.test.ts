@@ -37,6 +37,27 @@ describe("mapChildResultToText", () => {
 		expect(text).toContain("Delegate failed: boom");
 		expect(text).toContain("Scratch error: mkdir failed");
 	});
+
+	it("mentions the transcript log path on success", () => {
+		const result: ChildResult = { ok: true, scope: "project", output: "Done.", transcriptPath: "/tmp/pi-delegate-abc12.log" };
+		const text = mapChildResultToText(result);
+		expect(text.startsWith("Done.")).toBe(true);
+		expect(text).toContain("[Delegate transcript: /tmp/pi-delegate-abc12.log]");
+	});
+
+	it("mentions the transcript log path on failure", () => {
+		const result: ChildResult = { ok: false, scope: "project", output: "", error: "boom", transcriptPath: "/tmp/pi-delegate-abc12.log" };
+		const text = mapChildResultToText(result);
+		expect(text).toContain("Delegate failed: boom");
+		expect(text).toContain("[Delegate transcript: /tmp/pi-delegate-abc12.log]");
+	});
+
+	it("keeps the no-text fallback alongside a transcript log path", () => {
+		const result: ChildResult = { ok: true, scope: "project", output: "", transcriptPath: "/tmp/pi-delegate-abc12.log" };
+		const text = mapChildResultToText(result);
+		expect(text).toContain("(delegate completed without a final text response)");
+		expect(text).toContain("[Delegate transcript: /tmp/pi-delegate-abc12.log]");
+	});
 });
 
 describe("runDelegateTask (SDK-free paths)", () => {

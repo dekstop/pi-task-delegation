@@ -205,6 +205,25 @@ describe("executeChildTask (SDK-free paths)", () => {
 		});
 		expect(statuses).toContain("done");
 	});
+
+	it("produces no transcript log when the run aborts before any output", async () => {
+		const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-tlog-"));
+		try {
+			const controller = new AbortController();
+			controller.abort();
+			const result = await executeChildTask("task", {
+				taskId: "t1",
+				cwd: "/tmp",
+				scope: "project",
+				signal: controller.signal,
+				transcriptLogDir: logDir,
+			});
+			expect(result.transcriptPath).toBeUndefined();
+			expect(fs.readdirSync(logDir)).toEqual([]);
+		} finally {
+			fs.rmSync(logDir, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("appendPartialTranscript", () => {
