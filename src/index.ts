@@ -15,6 +15,7 @@ import { getMarkdownTheme, keyHint } from "@mariozechner/pi-coding-agent";
 import { StringEnum } from "@mariozechner/pi-ai";
 import { Markdown, Text } from "@mariozechner/pi-tui";
 import { Type } from "typebox";
+import { PreviewText } from "./preview.js";
 import { collapsePreview, runDelegateTask, routeDelegateInput, shortIdFor } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
 import { getDelegate, runningIds } from "./registry.js";
@@ -79,21 +80,20 @@ export default function (pi: ExtensionAPI) {
 			if (!isPartial && expanded && content) {
 				return new Markdown(SEPARATOR + content, 0, 0, getMarkdownTheme());
 			}
-			// lastComponent may be a Markdown from an expanded final render,
-			// so only reuse it when it is actually a Text.
+			// Collapsed live transcript (tail) and final result (head).
+			// While running, reuse the component instance so the preview grows
+			// to a high-water height and never shrinks mid-run — a shrinking
+			// panel makes the TUI drift upward (see src/preview.ts). On
+			// completion, start fresh: the final result renders at its natural
+			// height; the resulting shrink is fine (the session continues and
+			// the vertical space fills back in). lastComponent may be a
+			// Markdown from an expanded final render, so only reuse a
+			// PreviewText emitted during the partial phase.
 			const last = context.lastComponent;
-			const text = last instanceof Text ? last : new Text("", 0, 0);
-			if (isPartial) {
-				// Live child transcript (cumulative plain text): plain Text,
-				// showing the last lines when collapsed.
-				const preview = collapsePreview(content, { expanded, mode: "tail", hint });
-				text.setText(SEPARATOR + preview.text);
-				return text;
-			}
-			// Final result, collapsed (or too short to truncate): plain Text.
-			const preview = collapsePreview(content, { expanded, mode: "head", hint });
-			text.setText(SEPARATOR + preview.text);
-			return text;
+			const previewComponent = isPartial && last instanceof PreviewText ? last : new PreviewText();
+			const preview = collapsePreview(content, { expanded, mode: isPartial ? "tail" : "head", hint });
+			previewComponent.setText(SEPARATOR + preview.text);
+			return previewComponent;
 		},
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const toolParams: DelegateToolParams = {
