@@ -185,3 +185,37 @@ describe("PreviewText live-render stability", () => {
 		expect(liveHeight).toBeGreaterThan(finalLines.length);
 	});
 });
+
+describe("PreviewText footer", () => {
+	it("renders footer lines below the body, past the row cap", () => {
+		// The collapsed final result: metadata (transcript log path etc.)
+		// must stay visible below the previewed text however long the body.
+		const comp = new PreviewText();
+		comp.setText(Array.from({ length: 25 }, (_, i) => `line ${i}`).join("\n"));
+		comp.setFooter(["[Delegate transcript: /tmp/x.log]", "Scratch retained at: /tmp/s"]);
+		comp.setVisibleRowLimit(10);
+		const lines = comp.render(WIDTH);
+		expect(lines).toHaveLength(12); // 10 capped rows + 2 footer lines
+		expect(lines[9]).toBe("line 24");
+		expect(lines[10]).toBe("[Delegate transcript: /tmp/x.log]");
+		expect(lines[11]).toBe("Scratch retained at: /tmp/s");
+	});
+
+	it("wraps long footer lines at the render width", () => {
+		const comp = new PreviewText();
+		comp.setText("body");
+		comp.setFooter(["t".repeat(90)]); // wraps to 3 rows at WIDTH=40
+		const lines = comp.render(WIDTH);
+		expect(lines).toHaveLength(4); // body + 3 wrapped footer rows
+		for (const line of lines) {
+			expect(visibleWidth(line)).toBeLessThanOrEqual(WIDTH);
+		}
+	});
+
+	it("an empty footer renders no extra rows", () => {
+		const comp = new PreviewText();
+		comp.setText("body");
+		comp.setFooter([]);
+		expect(comp.render(WIDTH)).toEqual(["body"]);
+	});
+});

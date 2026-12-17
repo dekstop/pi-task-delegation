@@ -17,12 +17,15 @@
  * The collapsed final result reuses the component without a cap and
  * renders at its natural height — once the final result lands, the
  * session is under way again and any freed vertical space fills in.
+ * Its trailing metadata lines (transcript log path, scratch notes) render
+ * as a footer below the body, so long output can't hide them.
  */
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@mariozechner/pi-tui";
 
 export class PreviewText implements Component {
 	private header = "";
 	private body = "";
+	private footer: string[] = [];
 	private visibleRowLimit: number | undefined;
 
 	/** Line(s) rendered above the body (separator, collapse hint). Never capped. */
@@ -32,6 +35,11 @@ export class PreviewText implements Component {
 
 	setText(text: string): void {
 		this.body = text;
+	}
+
+	/** Line(s) rendered below the body (result metadata). Never capped. */
+	setFooter(lines: string[]): void {
+		this.footer = lines;
 	}
 
 	/**
@@ -57,6 +65,9 @@ export class PreviewText implements Component {
 			body = body.slice(body.length - this.visibleRowLimit);
 		}
 		lines.push(...body);
+		// Footer (result metadata) renders below the body and is never
+		// capped — it must stay visible however long the body is.
+		for (const line of this.footer) lines.push(...wrap(line));
 		// wrapTextWithAnsi keeps lines within `width` (it breaks over-long
 		// words); truncate defensively anyway — the TUI hard-crashes on
 		// overflow. Empty ellipsis: never replace fitting content.

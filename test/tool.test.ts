@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapChildResultToText, runDelegateTask } from "../src/tool.js";
+import { mapChildResultToText, runDelegateTask, splitResultMeta } from "../src/tool.js";
 import type { ChildResult } from "../src/executor.js";
 
 describe("mapChildResultToText", () => {
@@ -57,6 +57,52 @@ describe("mapChildResultToText", () => {
 		const text = mapChildResultToText(result);
 		expect(text).toContain("(delegate completed without a final text response)");
 		expect(text).toContain("[Delegate transcript: /tmp/pi-delegate-abc12.log]");
+	});
+});
+
+describe("splitResultMeta", () => {
+	it("strips the trailing metadata run and keeps the body", () => {
+		const result: ChildResult = {
+			ok: true,
+			scope: "isolated",
+			output: "All done.",
+			scratchPath: "/tmp/s/t1",
+			transcriptPath: "/tmp/pi-delegate-abc.log",
+			scratchError: "rm failed",
+		};
+		const { body, metaLines } = splitResultMeta(mapChildResultToText(result));
+		expect(body).toBe("All done.");
+		expect(metaLines).toEqual([
+			"Scratch retained at: /tmp/s/t1",
+			"[Delegate transcript: /tmp/pi-delegate-abc.log]",
+			"Warning: scratch cleanup failed: rm failed",
+		]);
+	});
+
+	it("leaves text without metadata untouched", () => {
+		const { body, metaLines } = splitResultMeta("Just output.\nSecond line.");
+		expect(body).toBe("Just output.\nSecond line.");
+		expect(metaLines).toEqual([]);
+	});
+
+	it("only strips the trailing run — meta-looking lines mid-body stay", () => {
+		const text = "[Delegate transcript: fake]\nreal body";
+		const { body, metaLines } = splitResultMeta(text);
+		expect(body).toBe(text);
+		expect(metaLines).toEqual([]);
+	});
+
+	it("handles failure text with metadata", () => {
+		const result: ChildResult = { ok: false, scope: "project", output: "", error: "boom", transcriptPath: "/tmp/pi-delegate-abc.log" };
+		const { body, metaLines } = splitResultMeta(mapChildResultToText(result));
+		expect(body).toBe("Delegate failed: boom");
+		expect(metaLines).toEqual(["[Delegate transcript: /tmp/pi-delegate-abc.log]"]);
+	});
+
+	it("returns an empty body when the text is only metadata", () => {
+		const { body, metaLines } = splitResultMeta("[Delegate transcript: /tmp/x.log]");
+		expect(body).toBe("");
+		expect(metaLines).toEqual(["[Delegate transcript: /tmp/x.log]"]);
 	});
 });
 

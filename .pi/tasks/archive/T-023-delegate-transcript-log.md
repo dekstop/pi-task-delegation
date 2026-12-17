@@ -46,7 +46,10 @@ mechanism is bash-specific (bash-executor writes it when output exceeds
 - Tests: transcript-log.test.ts (new, 6 tests); executor early-abort
   no-log test; tool mapping tests (success/failure/fallback).
 
-## Next
+## Outcome
 
-- User validates in a real run: log file appears, `tail -f` works, result
-  text ends with `[Delegate transcript: …]`.
+Implemented and committed (6137a04). The user ran it and asked for two
+follow-ups, which double as validation: the transcript note should render
+below the result text rather than hidden as the last line of long output
+(T-024), and the preview line cap should be user/project-configurable
+(T-025).

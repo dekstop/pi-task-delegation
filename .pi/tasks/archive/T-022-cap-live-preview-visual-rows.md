@@ -43,10 +43,11 @@ Two related display issues in the delegate output area:
 - Tests: preview.test.ts rewritten (cap, header, monotonic growth);
   tailLines tests added.
 
-## Next
+## Outcome
 
-- User validates in their terminal: no blank lines inside the grey area;
-  the preview shows the last 10 wrapped rows.
+Implemented and committed (598f1c0). The user ran it and asked for a
+follow-up making the visible line count configurable at user and project
+level (T-025) — treated as validation of this work.
 
 ### Notes
 

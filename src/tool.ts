@@ -104,6 +104,32 @@ export interface ToolOutcome {
 }
 
 /**
+ * Prefixes of the metadata lines `mapChildResultToText` appends. The
+ * mapper builds each line from these constants and `splitResultMeta`
+ * recognises them by prefix — the two stay in sync by construction.
+ */
+const SCRATCH_RETAINED_PREFIX = "Scratch retained at: ";
+const TRANSCRIPT_PREFIX = "[Delegate transcript: ";
+const SCRATCH_WARNING_PREFIX = "Warning: scratch cleanup failed: ";
+const SCRATCH_ERROR_PREFIX = "Scratch error: ";
+const META_PREFIXES: string[] = [SCRATCH_RETAINED_PREFIX, TRANSCRIPT_PREFIX, SCRATCH_WARNING_PREFIX, SCRATCH_ERROR_PREFIX];
+
+/**
+ * Split a mapped result text into its body and the trailing metadata lines
+ * (transcript log path, scratch retention/cleanup notes). The mapper
+ * appends metadata as the final lines, so stripping the trailing meta run
+ * recovers the body. `renderResult` uses this to show the metadata as a
+ * footer below the collapsed preview — instead of leaving it past the
+ * preview's line budget, where long output hides it. Pure: no I/O.
+ */
+export function splitResultMeta(text: string): { body: string; metaLines: string[] } {
+	const lines = text.split("\n");
+	let end = lines.length;
+	while (end > 0 && META_PREFIXES.some((p) => lines[end - 1].startsWith(p))) end--;
+	return { body: lines.slice(0, end).join("\n"), metaLines: lines.slice(end) };
+}
+
+/**
  * Map a ChildResult to the text shown to the parent LLM. Pure: no I/O.
  *
  * - ok:true  → the child's final assistant text (or an explicit note when
@@ -112,20 +138,23 @@ export interface ToolOutcome {
  *   main outcome.
  * - ok:false → a useful error message (transcript log path and scratch
  *   errors appended, not replacing the main error).
+ *
+ * The appended metadata lines are rendered as a footer below the result
+ * text in the TUI (see splitResultMeta); the LLM-facing text keeps them.
  */
 export function mapChildResultToText(result: ChildResult): string {
 	// The transcript log is the only persistent record of the child's work
 	// (the session itself is in-memory); surface its path so the parent —
 	// or the user — can read the full transcript afterwards.
-	const transcriptLine = result.transcriptPath ? `[Delegate transcript: ${result.transcriptPath}]` : "";
+	const transcriptLine = result.transcriptPath ? `${TRANSCRIPT_PREFIX}${result.transcriptPath}]` : "";
 	if (result.ok) {
 		const lines: string[] = [];
 		// A completed child with no final text is now rare (context exhaustion
 		// is reported as a failure); keep an explicit, non-misleading message.
 		lines.push(result.output || "(delegate completed without a final text response)");
-		if (result.scratchPath) lines.push(`Scratch retained at: ${result.scratchPath}`);
+		if (result.scratchPath) lines.push(`${SCRATCH_RETAINED_PREFIX}${result.scratchPath}`);
 		if (transcriptLine) lines.push(transcriptLine);
-		if (result.scratchError) lines.push(`Warning: scratch cleanup failed: ${result.scratchError}`);
+		if (result.scratchError) lines.push(`${SCRATCH_WARNING_PREFIX}${result.scratchError}`);
 		return lines.join("\n");
 	}
 
@@ -134,7 +163,7 @@ export function mapChildResultToText(result: ChildResult): string {
 		parts.push(transcriptLine);
 	}
 	if (result.scratchError) {
-		parts.push(`Scratch error: ${result.scratchError}`);
+		parts.push(`${SCRATCH_ERROR_PREFIX}${result.scratchError}`);
 	}
 	return parts.join("\n");
 }

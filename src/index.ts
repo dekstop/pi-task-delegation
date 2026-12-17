@@ -16,7 +16,7 @@ import { StringEnum } from "@mariozechner/pi-ai";
 import { Markdown, Text } from "@mariozechner/pi-tui";
 import { Type } from "typebox";
 import { PreviewText } from "./preview.js";
-import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, tailLines } from "./tool.js";
+import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, splitResultMeta, tailLines } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
 import { getDelegate, runningIds } from "./registry.js";
 
@@ -69,7 +69,7 @@ export default function (pi: ExtensionAPI) {
 			text.setText(SEPARATOR + theme.fg("toolTitle", theme.bold(`${label} [${id}]`)) + ": " + task);
 			return text;
 		},
-		renderResult(result, options, _theme, context) {
+		renderResult(result, options, theme, context) {
 			const first = result.content[0];
 			const content = first?.type === "text" ? first.text : "";
 			// options carries the render state; fall back to context for safety.
@@ -107,10 +107,16 @@ export default function (pi: ExtensionAPI) {
 				}
 			} else {
 				// Collapsed final result: the first lines of the final text.
-				const preview = collapsePreview(content, { expanded, mode: "head", hint });
+				// The trailing metadata lines (transcript log path, scratch
+				// retention/cleanup) render as a dim footer below the
+				// preview, so a long result can't hide them; the LLM-facing
+				// text still carries them (see mapChildResultToText).
+				const { body, metaLines } = splitResultMeta(content);
+				const preview = collapsePreview(body, { expanded, mode: "head", hint });
 				previewComponent.setHeader("");
 				previewComponent.setText(SEPARATOR + preview.text);
 				previewComponent.setVisibleRowLimit(undefined);
+				previewComponent.setFooter(metaLines.map((line) => theme.fg("dim", line)));
 			}
 			return previewComponent;
 		},

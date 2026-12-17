@@ -6,3 +6,4 @@
 | T-012 | Inherit parent context option | ready |
 | T-013 | Custom status message parameter | ready |
 | T-021 | Report pi-tui shrink re-anchor bug upstream | ready |
+| T-025 | Configurable preview line count (user + project settings) | ready |
