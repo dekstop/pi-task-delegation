@@ -33,14 +33,26 @@ lines, configurable per user and per project.
 
 ## Acceptance criteria
 
-- [ ] `delegate.previewLines` in user and/or project settings.json sets
+- [x] `delegate.previewLines` in user and/or project settings.json sets
       the preview cap; project overrides user.
-- [ ] Invalid values fall back to the default; no failure path breaks
+- [x] Invalid values fall back to the default; no failure path breaks
       the delegate tool.
-- [ ] Pure merge/validate logic tested without the Pi runtime; README
+- [x] Pure merge/validate logic tested without the Pi runtime; README
       documents the setting.
 
-### Next
+## Outcome
 
-Move to active and implement src/config.ts (pure resolver) + index.ts
-SettingsManager plumbing + tests + README.
+- src/config.ts (new): `resolveDelegateSettings(global, project)` —
+  extracts the `delegate` sections, merges per key (project wins),
+  validates (round + clamp 1–50, default 10 otherwise). SDK-free.
+- src/index.ts: module-level `currentPreviewLines`, refreshed at the
+  start of every `execute` via `SettingsManager.create(ctx.cwd)`
+  (getGlobalSettings/getProjectSettings — unknown keys survive);
+  renderResult uses it for the live tail, the visual-row cap, and the
+  collapsed head preview. Wrapped in try/catch — a broken settings file
+  warns and keeps the default.
+- Smoke-tested against the installed package: user 40 + project 25 →
+  25; unknown keys survive; missing files → `{}`, no dirs created.
+- README: new Configuration section; cap wording de-hard-coded; T-024
+  footer wording corrected.
+- Tests: test/config.test.ts (7 tests); 119 passed, typecheck clean.

@@ -11,10 +11,11 @@
  * without the Pi runtime; this file only wires the tool to the extension API.
  */
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
-import { getMarkdownTheme, keyHint } from "@mariozechner/pi-coding-agent";
+import { getMarkdownTheme, keyHint, SettingsManager } from "@mariozechner/pi-coding-agent";
 import { StringEnum } from "@mariozechner/pi-ai";
 import { Markdown, Text } from "@mariozechner/pi-tui";
 import { Type } from "typebox";
+import { resolveDelegateSettings } from "./config.js";
 import { PreviewText } from "./preview.js";
 import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, splitResultMeta, tailLines } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
@@ -22,6 +23,32 @@ import { getDelegate, runningIds } from "./registry.js";
 
 const SEPARATOR_LINE = "────────────────────";
 const SEPARATOR = SEPARATOR_LINE + "\n";
+
+/**
+ * Resolved `delegate.previewLines` — refreshed at the start of every
+ * delegate run, so edits to the settings files are picked up on the next
+ * run without per-render file I/O (and stay stable within a run).
+ * Falls back to the default when unset or unreadable (e.g. rendering a
+ * historical result in a fresh process).
+ */
+let currentPreviewLines = PREVIEW_LIMIT_LINES;
+
+/**
+ * Read the user (`~/.pi/agent/settings.json`) and project
+ * (`<cwd>/.pi/settings.json`) `delegate` settings sections via Pi's
+ * SettingsManager — which resolves the agent dir (incl. env overrides)
+ * and preserves unknown, extension-specific keys. Never throws: a broken
+ * settings file must not break the delegate tool.
+ */
+function refreshDelegateSettings(cwd: string): void {
+	try {
+		const manager = SettingsManager.create(cwd);
+		const resolved = resolveDelegateSettings(manager.getGlobalSettings(), manager.getProjectSettings());
+		currentPreviewLines = resolved.previewLines;
+	} catch (err) {
+		console.warn("[pi-task-delegation] settings read failed; using default preview lines:", err);
+	}
+}
 
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
@@ -91,7 +118,7 @@ export default function (pi: ExtensionAPI) {
 			const previewComponent = isPartial && last instanceof PreviewText ? last : new PreviewText();
 			if (isPartial) {
 				// Live preview: tail the transcript, then wrap at the render
-				// width and keep the last PREVIEW_LIMIT_LINES *visual* rows
+				// width and keep the last `currentPreviewLines` *visual* rows
 				// under the header, so the panel height is monotonic (see
 				// preview.ts). Expanded shows the whole transcript, uncapped.
 				if (expanded) {
@@ -99,11 +126,11 @@ export default function (pi: ExtensionAPI) {
 					previewComponent.setText(content);
 					previewComponent.setVisibleRowLimit(undefined);
 				} else {
-					const { tail, hiddenLines } = tailLines(content, PREVIEW_LIMIT_LINES);
+					const { tail, hiddenLines } = tailLines(content, currentPreviewLines);
 					const hintLine = hiddenLines > 0 ? `... (${hiddenLines} earlier lines${hint ? ", " + hint : ""})` : "";
 					previewComponent.setHeader(hintLine ? `${SEPARATOR_LINE}\n${hintLine}` : SEPARATOR_LINE);
 					previewComponent.setText(tail);
-					previewComponent.setVisibleRowLimit(PREVIEW_LIMIT_LINES);
+					previewComponent.setVisibleRowLimit(currentPreviewLines);
 				}
 			} else {
 				// Collapsed final result: the first lines of the final text.
@@ -112,7 +139,7 @@ export default function (pi: ExtensionAPI) {
 				// preview, so a long result can't hide them; the LLM-facing
 				// text still carries them (see mapChildResultToText).
 				const { body, metaLines } = splitResultMeta(content);
-				const preview = collapsePreview(body, { expanded, mode: "head", hint });
+				const preview = collapsePreview(body, { expanded, mode: "head", hint, limitLines: currentPreviewLines });
 				previewComponent.setHeader("");
 				previewComponent.setText(SEPARATOR + preview.text);
 				previewComponent.setVisibleRowLimit(undefined);
@@ -121,6 +148,9 @@ export default function (pi: ExtensionAPI) {
 			return previewComponent;
 		},
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
+			// Pick up any settings.json edits before the run renders (the
+			// cap stays stable for the duration of the run).
+			refreshDelegateSettings(ctx.cwd);
 			const toolParams: DelegateToolParams = {
 				task: params.task,
 				scope: params.scope,
