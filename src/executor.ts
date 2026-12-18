@@ -193,6 +193,23 @@ export function classifyOutcome(input: ClassifyInput): ClassifyResult {
 }
 
 /**
+ * Detail suffix for a tool call line: " $ <command>" for bash, " <path>"
+ * for file tools. Returns null while neither is known yet (e.g. a call
+ * still streaming its arguments). Pure: no I/O.
+ */
+export function toolDetailFor(toolName: string, args: unknown): string | null {
+	if (!args || typeof args !== "object") return null;
+	const a = args as { command?: unknown; path?: unknown };
+	if (toolName === "bash") {
+		if (typeof a.command === "string" && a.command !== "") return " $ " + a.command;
+		if (typeof a.path === "string" && a.path !== "") return " " + a.path;
+		return null;
+	}
+	if (typeof a.path === "string" && a.path !== "") return " " + a.path;
+	return null;
+}
+
+/**
  * Kinds of live-transcript block. The builder tracks which kind the cursor
  * is in, so block transitions can insert section breaks (\n\n) — reasoning
  * and output used to run into each other — and so the renderer can style
@@ -241,17 +258,68 @@ export class TranscriptBuilder {
 			}
 			this.blocks.push({ kind, text: "" });
 			this.currentKind = kind;
+			this.toolLineOpen = false;
 		}
 		this.blocks[this.blocks.length - 1].text += chunk;
 		this.live += chunk;
 	}
 
-	/** A child tool call started: "→ [name] $ cmd" (bash) or "→ [name] path". */
+	// State for the tool call line currently open for detail appending:
+	// opened by toolStart/toolCallBegin, closed by any other block kind or
+	// by toolError. `toolLineHasDetail` keeps the detail from being appended
+	// twice (e.g. once mid-stream, then again from the finished call).
+	private toolLineOpen = false;
+	private toolLineHasDetail = false;
+
+	/**
+	 * Open a new tool call line. Tool lines are always their own block: a
+	 * tool line is a section of its own (blank-line separated), and
+	 * consecutive calls (parallel, or streamed before any output arrives)
+	 * must never merge into one line.
+	 */
+	private openToolLine(line: string): void {
+		if (this.live) {
+			this.live = this.live.replace(/\n+$/, "") + "\n\n";
+		}
+		this.blocks.push({ kind: "toolStart", text: line });
+		this.live += line;
+		this.currentKind = "toolStart";
+		this.toolLineOpen = true;
+		this.toolLineHasDetail = false;
+	}
+
+	/**
+	 * A child tool call started and its full arguments are known:
+	 * "→ [name] $ cmd" (bash) or "→ [name] path". Fallback for calls that
+	 * were never seen streaming (see toolCallBegin for the streamed path).
+	 */
 	toolStart(toolName: string, args?: { command?: string; path?: string }): void {
-		let line = `→ [${toolName}]`;
-		if (toolName === "bash" && args?.command) line += " $ " + args.command;
-		else if (args?.path) line += " " + args.path;
-		this.append("toolStart", line);
+		const detail = toolDetailFor(toolName, args);
+		this.openToolLine(`→ [${toolName}]` + (detail ?? ""));
+		this.toolLineHasDetail = detail !== null;
+	}
+
+	/**
+	 * A tool call started streaming: show its line ("→ [name]") immediately,
+	 * before the arguments have finished arriving — a long edit/write/bash
+	 * call would otherwise look like a hang while the model generates them.
+	 * The detail (command/path) is appended by toolCallDetail as soon as it
+	 * is known from the stream.
+	 */
+	toolCallBegin(toolName: string): void {
+		this.openToolLine(`→ [${toolName}]`);
+	}
+
+	/**
+	 * Append detail (" $ <command>" / " <path>") to the open tool call line,
+	 * once. No-op when no tool line is open or it already carries detail.
+	 */
+	toolCallDetail(detail: string): void {
+		if (!this.toolLineOpen || this.toolLineHasDetail || detail === "") return;
+		const last = this.blocks[this.blocks.length - 1];
+		last.text += detail;
+		this.live += detail;
+		this.toolLineHasDetail = true;
 	}
 
 	/** Incremental tool output text (caller computes the delta). */
@@ -265,6 +333,8 @@ export class TranscriptBuilder {
 		if (!last) return;
 		last.text += " ✗";
 		this.live += " ✗";
+		// The call is over: no further detail may be appended to its line.
+		this.toolLineOpen = false;
 	}
 
 	/** Assistant reasoning delta. */
@@ -276,6 +346,17 @@ export class TranscriptBuilder {
 	textDelta(delta: string): void {
 		this.append("text", delta);
 	}
+}
+
+/**
+ * The toolCall content part carried by a streaming tool-call event
+ * (toolcall_start/delta/end), or null. Providers (openai-completions,
+ * anthropic) keep the block's `arguments` re-parsed as far as the stream
+ * allows on every delta, so command/path can be read off the partial.
+ */
+function streamingToolCallPart(ae: any): { name?: string; arguments?: unknown } | null {
+	const part = ae?.partial?.content?.[ae.contentIndex];
+	return part && typeof part === "object" && part.type === "toolCall" ? part : null;
 }
 
 export interface ExecuteOptions {
@@ -409,6 +490,14 @@ export async function executeChildTask(
 	let promptError: string | undefined;
 	let messages: AgentMessageLike[] = [];
 	let toolOutputTracker: Record<string, string> = {};
+	// Tool call ids seen streaming (toolcall_end): their lines are already
+	// in the transcript, so tool_execution_start must not emit them again.
+	const streamedToolCallIds = new Set<string>();
+	// State for the currently streaming tool call: whether its line was
+	// opened at toolcall_start, and whether its detail (command/path) has
+	// been shown yet.
+	let streamCallOpen = false;
+	let streamCallDetailShown = false;
 
 	// Coalesce transcript updates (~10/s cap) so the TUI isn't flooded per delta.
 	// Emit the full accumulated text each flush so the TUI always shows the
@@ -477,8 +566,13 @@ export async function executeChildTask(
 		unsubscribe = session.subscribe((event: any) => {
 			try {
 				if (event.type === "tool_execution_start") {
-					builder.toolStart(event.toolName, event.args);
-					scheduleFlush();
+					// The line was already shown when the call started streaming
+					// (toolcall_start); only emit one for calls we never saw
+					// stream (non-streaming providers/paths).
+					if (!streamedToolCallIds.has(event.toolCallId)) {
+						builder.toolStart(event.toolName, event.args);
+						scheduleFlush();
+					}
 				} else if (event.type === "tool_execution_update") {
 					// partialResult.content contains accumulated output (not deltas).
 					// Track per toolCallId so we only append new text.
@@ -511,6 +605,54 @@ export async function executeChildTask(
 					} else if (ae?.type === "thinking_delta") {
 						builder.thinkingDelta(ae.delta);
 						scheduleFlush();
+					} else if (ae?.type === "toolcall_start") {
+						// Show the tool line as soon as the call starts
+						// streaming — a long edit/write/bash call would
+						// otherwise look like a hang while its arguments are
+						// generated.
+						const part = streamingToolCallPart(ae);
+						if (part?.name) {
+							builder.toolCallBegin(part.name);
+							streamCallOpen = true;
+							streamCallDetailShown = false;
+							scheduleFlush();
+						}
+					} else if (ae?.type === "toolcall_delta") {
+						// Arguments arrive incrementally — the SDK re-parses
+						// them as far as possible on every delta — so surface
+						// command/path as soon as it is complete.
+						if (!streamCallDetailShown) {
+							const part = streamingToolCallPart(ae);
+							const detail = part && toolDetailFor(part.name ?? "", part.arguments);
+							if (detail) {
+								builder.toolCallDetail(detail);
+								streamCallDetailShown = true;
+								scheduleFlush();
+							}
+						}
+					} else if (ae?.type === "toolcall_end") {
+						const tc = ae.toolCall;
+						if (tc?.id) streamedToolCallIds.add(tc.id);
+						if (tc) {
+							if (!streamCallOpen) {
+								// The line was never opened (e.g. no name at
+								// toolcall_start): emit the full line now,
+								// from the finished call.
+								builder.toolStart(tc.name, tc.arguments);
+								scheduleFlush();
+							} else if (!streamCallDetailShown) {
+								// Safety net: the detail may never have been
+								// visible mid-stream (e.g. arguments arriving
+								// whole); take it from the finished call.
+								const detail = toolDetailFor(tc.name, tc.arguments);
+								if (detail) {
+									builder.toolCallDetail(detail);
+									scheduleFlush();
+								}
+							}
+						}
+						streamCallOpen = false;
+						streamCallDetailShown = false;
 					}
 				}
 			} catch {

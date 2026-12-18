@@ -61,12 +61,12 @@ describe("styleBlock", () => {
 		expect(styleBlock(block("toolStart", "weird line"), deps)).toBe("weird line");
 	});
 
-	it("colours tool output", () => {
-		expect(styleBlock(block("toolOutput", "out"), deps)).toBe("<toolOutput>out</toolOutput>");
+	it("leaves tool output unhighlighted", () => {
+		expect(styleBlock(block("toolOutput", "out"), deps)).toBe("out");
 	});
 
-	it("colours the trailing ✗ as an error", () => {
-		expect(styleBlock(block("toolOutput", "boom ✗"), deps)).toBe("<toolOutput>boom</toolOutput> <error>✗</error>");
+	it("colours only the trailing ✗ of an errored output as an error", () => {
+		expect(styleBlock(block("toolOutput", "boom ✗"), deps)).toBe("boom <error>✗</error>");
 	});
 
 	it("passes text blocks through unchanged when there is no code", () => {
@@ -93,12 +93,17 @@ describe("buildStyledSegments", () => {
 		expect(segments).toEqual(["<dim>t</dim>", "\na", "\n<toolTitle>→ [read]</toolTitle> f"]);
 	});
 
+	it("keeps tool output unhighlighted in segments", () => {
+		const segments = buildStyledSegments([block("toolStart", "→ [bash] $ ls"), block("toolOutput", "a\nb")], deps);
+		expect(segments).toEqual(["<toolTitle>→ [bash]</toolTitle> $ ls", "\na\nb"]);
+	});
+
 	it("trims trailing newlines so spacing stays at one blank line", () => {
 		const segments = buildStyledSegments(
 			[block("toolOutput", "out\n\n\n"), block("text", "next")],
 			deps,
 		);
-		expect(segments).toEqual(["<toolOutput>out</toolOutput>", "\nnext"]);
+		expect(segments).toEqual(["out", "\nnext"]);
 	});
 
 	it("returns an empty list for an empty transcript", () => {

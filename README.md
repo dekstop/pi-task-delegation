@@ -85,9 +85,13 @@ Long output is collapsed by default; `ctrl+o` (the global Pi expand shortcut) re
 
 The live transcript is styled per section: reasoning is dim, the child's
 visible output is normal brightness, tool-call tags (`→ [bash]`) use the tool
-title colour, tool output uses the tool-output colour (errors get a red ✗),
-and fenced code blocks are syntax highlighted — including fences that are
-still unclosed mid-stream. Sections are separated by a blank line, so
+title colour while the command, file path and output that follow stay
+unhighlighted (only a trailing ✗ on an errored call is coloured, red), and
+fenced code blocks are syntax highlighted — including fences that are still
+unclosed mid-stream. A tool call line appears as soon as the call starts
+streaming (`→ [edit]`), with its command or path appended as soon as they are
+known from the argument stream — so a long `edit`/`write`/bash call in
+progress never looks like a hang. Sections are separated by a blank line, so
 reasoning, output, and tool calls never run into each other; the same
 breaks make the transcript log file readable. Rendering is incremental: only
 the growing block is re-wrapped/re-highlighted between updates, so long

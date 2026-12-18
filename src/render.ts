@@ -10,7 +10,8 @@
  * - thinking   → "dim"      (grey reasoning)
  * - text       → default bright; fenced code → highlightCode
  * - toolStart  → "toolTitle" on the "→ [tool]" tag, rest default
- * - toolOutput → "toolOutput"; trailing " ✗" → "error"
+ * - toolOutput → default; trailing " ✗" → "error" (only the error marker
+ *   is coloured — the output body itself stays unhighlighted)
  */
 import type { TranscriptBlock } from "./executor.js";
 
@@ -71,11 +72,12 @@ export function styleBlock(block: TranscriptBlock, deps: StyleDeps): string {
 			return m ? fg("toolTitle", m[1]) + block.text.slice(m[1].length) : block.text;
 		}
 		case "toolOutput": {
+			// Output stays unhighlighted; only the error marker is coloured.
 			const marker = " ✗";
 			if (block.text.endsWith(marker)) {
-				return fg("toolOutput", block.text.slice(0, -marker.length)) + " " + fg("error", "✗");
+				return block.text.slice(0, -marker.length) + " " + fg("error", "✗");
 			}
-			return fg("toolOutput", block.text);
+			return block.text;
 		}
 		case "text":
 			return splitCodeFences(block.text)
