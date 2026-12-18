@@ -83,6 +83,7 @@ optional later upgrade; hand-rolled look-alike colours are rejected (drift).
   directly with a synthetic `ToolRenderContext`; verify rendered lines at
   several widths, per-flush cost, interval hygiene, and what `renderResult`
   needs for partial results. Abort/adjust the plan if blockers appear.
+  *(Decisions 1–3 apply: stock renderers untouched.)*
 - **T-028.1 Tool headers via real renderers**: replace render.ts
   toolStart styling with renderer output (bold `$ cmd`, accent paths).
   Needs per-call render state (synthesised from executor events) and
@@ -94,18 +95,26 @@ optional later upgrade; hand-rolled look-alike colours are rejected (drift).
 - **T-028.3 Non-tool parity + contrast fixes**: thinking → `thinkingText`;
   footer `dim` → `muted`; consider Markdown rendering for text blocks.
 - **T-028.4 (optional) edit diffs / full component stack**: edit diff
-  colours (isolated-scope file-I/O caveat: scratch may be gone → renderer
-  degrades to error colour) and/or nesting real `ToolExecutionComponent`s.
+  colours via the stock renderer (no isolated-scope special handling —
+  Decision 3) and/or nesting real `ToolExecutionComponent`s (Decision 1:
+  edit keeps its own box).
 
 Each phase: tests (mock-SDK pattern of test/executor-streaming.test.ts +
 render tests), README update, commit. T-027's stripping is superseded by
 T-028.1/2 (colours return via the renderers, not hand-picked).
 
-## Open questions (for the user)
-1. edit renders its own tinted box (`renderShell:"self"`) — inside the
-   grey delegate panel that's a box-in-a-box. Keep (max parity) or
-   suppress the box?
-2. Output parity: bash's stock last-5-lines collapse + timing row vs the
-   current 10-visual-row tail cap — which wins when both apply?
-3. Isolated delegates: accept error-coloured edit diffs when the scratch
-   dir is already deleted?
+## Decisions (resolved 2026-12-18)
+1. **edit's own tinted box: keep.** General principle: don't alter tool
+   output/renderer behaviour where we can — reuse stock rendering as-is.
+2. **The two caps compose; no conflict.** Bash's stock last-5-lines
+   collapse is tool-level (inside its block); our 10-visual-row tail cap
+   is panel-level (over the whole transcript). Bash keeps its 5 within
+   our window. Keep both, untouched.
+3. **Isolated-scope edit diffs: no special handling.** If the scratch dir
+   is gone at render time, the renderer's error path is acceptable; don't
+   add workarounds unless a hard need appears.
+
+### Next
+T-028.0 spike DONE (feasible — see archive/T-028.0 + .pi/research-spike-T028.md).
+Next: T-028.1 (tool headers via real renderers). Design checkpoint raised:
+width-aware segment generation + where per-call renderer state lives.
