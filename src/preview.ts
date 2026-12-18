@@ -78,6 +78,21 @@ export class PreviewText implements Component {
 		this.body = "";
 	}
 
+	private segmentProvider: ((width: number) => string[]) | null = null;
+
+	/**
+	 * Install a width-aware body-segment provider. The stock tool renderers
+	 * bake the render width into their output, so the host generates tool
+	 * segments inside render(width) rather than up front. The provider must
+	 * be cheap on cache hits (the host caches by model version + width and
+	 * returns the same array); its result then flows through exactly the
+	 * same wrap/tail-cap/footer path as static segments. Takes precedence
+	 * over setSegments/setText while set.
+	 */
+	setSegmentProvider(fn: (width: number) => string[]): void {
+		this.segmentProvider = fn;
+	}
+
 	/** Line(s) rendered below the body (result metadata). Never capped. */
 	setFooter(lines: string[]): void {
 		this.footer = lines;
@@ -98,12 +113,17 @@ export class PreviewText implements Component {
 
 	render(width: number): string[] {
 		const contentWidth = Math.max(1, width);
+		// A provider generates the segments at the render width; otherwise
+		// fall back to the static segments/text. Called before the cache
+		// check because the cached render is keyed on the provider's output
+		// (the provider caches by model version + width, so this is cheap).
+		const raw = this.segmentProvider ? this.segmentProvider(contentWidth) : this.segments;
 		if (
 			this.renderCache &&
 			this.renderCache.width === contentWidth &&
 			this.renderCache.header === this.header &&
 			this.renderCache.body === this.body &&
-			this.renderCache.segments === this.segments &&
+			this.renderCache.segments === raw &&
 			this.renderCache.footer === this.footer &&
 			this.renderCache.rowLimit === this.visibleRowLimit
 		) {
@@ -117,10 +137,10 @@ export class PreviewText implements Component {
 		const trunc = (line: string) => (visibleWidth(line) > contentWidth ? truncateToWidth(line, contentWidth, "") : line);
 		const headerLines = this.header ? wrap(this.header).map(trunc) : [];
 		let body: string[];
-		if (this.segments !== null) {
+		if (raw !== null) {
 			// Segment lines are already truncated at cache time (see
 			// wrapSegments) — concatenation is the only per-flush work.
-			body = this.wrapSegments(this.segments, contentWidth, wrap);
+			body = this.wrapSegments(raw, contentWidth, wrap);
 		} else {
 			body = wrap(this.body).map(trunc);
 		}
@@ -135,7 +155,7 @@ export class PreviewText implements Component {
 			width: contentWidth,
 			header: this.header,
 			body: this.body,
-			segments: this.segments,
+			segments: raw,
 			footer: this.footer,
 			rowLimit: this.visibleRowLimit,
 			lines,

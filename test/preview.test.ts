@@ -186,6 +186,90 @@ describe("PreviewText live-render stability", () => {
 	});
 });
 
+describe("PreviewText segment provider", () => {
+	/**
+	 * Provider that mimics index.ts: caches segments by (version, width) and
+	 * returns the same array on cache hits, so PreviewText's render cache
+	 * stays hot between flushes.
+	 */
+	function makeProvider(segmentsByVersion: string[][]) {
+		const seenWidths: number[] = [];
+		let cache: { version: number; width: number; segments: string[] } | null = null;
+		let version = 0;
+		const fn = (width: number) => {
+			seenWidths.push(width);
+			if (cache && cache.version === version && cache.width === width) return cache.segments;
+			const segments = segmentsByVersion[version];
+			cache = { version, width, segments };
+			return segments;
+		};
+		return { fn, seenWidths, bump: () => version++ };
+	}
+
+	it("provider output is wrapped and tail-capped exactly like static segments", () => {
+		const segments = Array.from({ length: 25 }, (_, i) => `seg ${i}`);
+		const withProvider = new PreviewText();
+		withProvider.setSegmentProvider(() => segments);
+		withProvider.setVisibleRowLimit(10);
+		const withStatic = new PreviewText();
+		withStatic.setSegments(segments);
+		withStatic.setVisibleRowLimit(10);
+		expect(withProvider.render(WIDTH)).toEqual(withStatic.render(WIDTH));
+		const lines = withProvider.render(WIDTH);
+		expect(lines).toHaveLength(10);
+		expect(lines[9]).toBe("seg 24");
+	});
+
+	it("provider is invoked at the render width and cached per width", () => {
+		const provider = makeProvider([["a"], ["b"]]);
+		const comp = new PreviewText();
+		comp.setSegmentProvider(provider.fn);
+		comp.render(40);
+		comp.render(40); // cache hit in PreviewText AND the provider
+		comp.render(80);
+		expect(provider.seenWidths).toEqual([40, 40, 80]);
+	});
+
+	it("provider takes precedence over setText/setSegments", () => {
+		const comp = new PreviewText();
+		comp.setText("static body");
+		comp.setSegmentProvider(() => ["provider body"]);
+		expect(comp.render(WIDTH)).toEqual(["provider body"]);
+	});
+
+	it("height stays monotonic across a growing provider stream", () => {
+		let segments: string[] = [];
+		const comp = new PreviewText();
+		comp.setSegmentProvider(() => segments);
+		comp.setVisibleRowLimit(10);
+		let prev = 0;
+		for (let i = 0; i < 30; i++) {
+			segments = Array.from({ length: i + 1 }, (_, j) => `line ${j} ` + "z".repeat(60));
+			const height = comp.render(WIDTH).length;
+			expect(height).toBeGreaterThanOrEqual(prev);
+			prev = height;
+		}
+		expect(prev).toBeLessThanOrEqual(10);
+		expect(comp.render(WIDTH).join("\n")).toContain("line 29");
+	});
+
+	it("render cache hits when the provider returns the same array (no recompute)", () => {
+		let calls = 0;
+		const segments = ["one", "two"];
+		const comp = new PreviewText();
+		comp.setSegmentProvider(() => {
+			calls++;
+			return segments;
+		});
+		const first = comp.render(WIDTH);
+		const second = comp.render(WIDTH);
+		// The provider runs once per render, but the second render must be
+		// served from PreviewText's render cache (same array identity).
+		expect(second).toBe(first);
+		expect(calls).toBe(2);
+	});
+});
+
 describe("PreviewText footer", () => {
 	it("renders footer lines below the body, past the row cap", () => {
 		// The collapsed final result: metadata (transcript log path etc.)
