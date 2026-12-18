@@ -192,6 +192,92 @@ export function classifyOutcome(input: ClassifyInput): ClassifyResult {
 	}
 }
 
+/**
+ * Kinds of live-transcript block. The builder tracks which kind the cursor
+ * is in, so block transitions can insert section breaks (\n\n) — reasoning
+ * and output used to run into each other — and so the renderer can style
+ * each kind (see render.ts). Kinds are also what the styled live preview
+ * colours by.
+ */
+export type TranscriptBlockKind = "thinking" | "text" | "toolStart" | "toolOutput";
+
+export interface TranscriptBlock {
+	kind: TranscriptBlockKind;
+	text: string;
+}
+
+/**
+ * Build the live transcript as a flat string (log + fallback rendering) and
+ * a parallel list of typed blocks (styled rendering). Pure — no I/O.
+ *
+ * Consecutive chunks of the same kind merge into one block; a change of
+ * kind starts a new block and separates it from the previous one with a
+ * blank line, so sections never run together. The flat string and the
+ * blocks always stay consistent (both append the same chunks).
+ */
+export class TranscriptBuilder {
+	private blocks: TranscriptBlock[] = [];
+	private live = "";
+	private currentKind: TranscriptBlockKind | null = null;
+
+	/** The flat transcript string (what the log file and tail consumers see). */
+	get text(): string {
+		return this.live;
+	}
+
+	/** A copy of the blocks so callers can hold on to a stable snapshot. */
+	snapshot(): TranscriptBlock[] {
+		return this.blocks.map((b) => ({ kind: b.kind, text: b.text }));
+	}
+
+	private append(kind: TranscriptBlockKind, chunk: string): void {
+		if (chunk === "") return;
+		if (this.currentKind !== kind) {
+			// Section break between blocks of different kinds: exactly one
+			// blank line, regardless of how the previous block ended (tool
+			// output often ends with newlines).
+			if (this.live) {
+				this.live = this.live.replace(/\n+$/, "") + "\n\n";
+			}
+			this.blocks.push({ kind, text: "" });
+			this.currentKind = kind;
+		}
+		this.blocks[this.blocks.length - 1].text += chunk;
+		this.live += chunk;
+	}
+
+	/** A child tool call started: "→ [name] $ cmd" (bash) or "→ [name] path". */
+	toolStart(toolName: string, args?: { command?: string; path?: string }): void {
+		let line = `→ [${toolName}]`;
+		if (toolName === "bash" && args?.command) line += " $ " + args.command;
+		else if (args?.path) line += " " + args.path;
+		this.append("toolStart", line);
+	}
+
+	/** Incremental tool output text (caller computes the delta). */
+	toolOutputDelta(delta: string): void {
+		this.append("toolOutput", delta);
+	}
+
+	/** Tool ended with an error: mark the current (last) block with ✗. */
+	toolError(): void {
+		const last = this.blocks[this.blocks.length - 1];
+		if (!last) return;
+		last.text += " ✗";
+		this.live += " ✗";
+	}
+
+	/** Assistant reasoning delta. */
+	thinkingDelta(delta: string): void {
+		this.append("thinking", delta);
+	}
+
+	/** Assistant visible-text delta. */
+	textDelta(delta: string): void {
+		this.append("text", delta);
+	}
+}
+
 export interface ExecuteOptions {
 	/** Single path segment; the scratch directory key. */
 	taskId: string;
@@ -225,6 +311,13 @@ export interface ExecuteOptions {
 	 * channel — the parent forwards it verbatim to its TUI.
 	 */
 	onStatus?: (status: string) => void;
+	/**
+	 * Styled-render channel: called on every coalesced flush with a snapshot
+	 * of the typed transcript blocks (see TranscriptBuilder). The parent
+	 * stores it (keyed by tool call id) so the TUI can colour sections;
+	 * `onStatus` still carries the flat string.
+	 */
+	onTranscript?: (blocks: TranscriptBlock[]) => void;
 	/**
 	 * Called once the child session is created (before the task prompt runs),
 	 * with a handle exposing the session's steer(), so the caller can send
@@ -270,6 +363,7 @@ export async function executeChildTask(
 		scratchConfig,
 		signal,
 		onStatus,
+		onTranscript,
 		onSessionReady,
 	} = options;
 
@@ -311,7 +405,7 @@ export async function executeChildTask(
 	let abortHandler: (() => void) | null = null;
 	let unsubscribe: (() => void) | null = null;
 	let flushTimer: ReturnType<typeof setTimeout> | null = null;
-	let live = "";
+	const builder = new TranscriptBuilder();
 	let promptError: string | undefined;
 	let messages: AgentMessageLike[] = [];
 	let toolOutputTracker: Record<string, string> = {};
@@ -323,8 +417,9 @@ export async function executeChildTask(
 		if (flushTimer !== null) return;
 		flushTimer = setTimeout(() => {
 			flushTimer = null;
-			emit(live);
-			transcriptLog.flush(live);
+			emit(builder.text);
+			transcriptLog.flush(builder.text);
+			onTranscript?.(builder.snapshot());
 		}, 100);
 	};
 	const clearFlushTimer = () => {
@@ -382,14 +477,7 @@ export async function executeChildTask(
 		unsubscribe = session.subscribe((event: any) => {
 			try {
 				if (event.type === "tool_execution_start") {
-					const prefix = (live ? "\n\n" : "") + "→ [" + event.toolName + "] ";
-					if (event.toolName === "bash" && event.args?.command) {
-						live += prefix + "$ " + event.args.command + "\n";
-					} else if (event.args?.path) {
-						live += prefix + event.args.path + "\n";
-					} else {
-						live += prefix;
-					}
+					builder.toolStart(event.toolName, event.args);
 					scheduleFlush();
 				} else if (event.type === "tool_execution_update") {
 					// partialResult.content contains accumulated output (not deltas).
@@ -404,7 +492,7 @@ export async function executeChildTask(
 							const last = toolOutputTracker[event.toolCallId] ?? "";
 							const delta = text.slice(last.length);
 							if (delta) {
-								live += delta;
+								builder.toolOutputDelta(delta);
 								toolOutputTracker[event.toolCallId] = text;
 								scheduleFlush();
 							}
@@ -412,16 +500,16 @@ export async function executeChildTask(
 					}
 				} else if (event.type === "tool_execution_end") {
 					if (event.isError) {
-						live += " ✗";
+						builder.toolError();
 						scheduleFlush();
 					}
 				} else if (event.type === "message_update") {
 					const ae = event.assistantMessageEvent;
 					if (ae?.type === "text_delta") {
-						live += ae.delta;
+						builder.textDelta(ae.delta);
 						scheduleFlush();
 					} else if (ae?.type === "thinking_delta") {
-						live += ae.delta;
+						builder.thinkingDelta(ae.delta);
 						scheduleFlush();
 					}
 				}
@@ -439,8 +527,11 @@ export async function executeChildTask(
 
 		// 7c. Final flush so the last chunk isn't lost.
 		clearFlushTimer();
-		if (live) emit(live);
-		transcriptLog.flush(live);
+		if (builder.text) {
+			emit(builder.text);
+			transcriptLog.flush(builder.text);
+			onTranscript?.(builder.snapshot());
+		}
 
 		// 8. Snapshot the conversation (for final-message extraction).
 		messages = (session.messages ?? []).slice();
@@ -499,7 +590,7 @@ export async function executeChildTask(
 	}
 	const classified = classifyOutcome({ promptError, lastAssistant });
 	const output = extractFinalAssistantText(messages);
-	const finalized = finalizeChildOutcome({ classified, output, liveTranscript: live });
+	const finalized = finalizeChildOutcome({ classified, output, liveTranscript: builder.text });
 	if (!finalized.ok) {
 		transcriptLog.finalize(`failed: ${finalized.error}`);
 		emit("done");

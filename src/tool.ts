@@ -7,7 +7,7 @@
  * and node:crypto.
  */
 import { createHash } from "node:crypto";
-import { executeChildTask, type ChildResult } from "./executor.js";
+import { executeChildTask, type ChildResult, type TranscriptBlock } from "./executor.js";
 import { getDelegate, registerDelegate, unregisterDelegate } from "./registry.js";
 
 /** Validated tool parameters. */
@@ -171,8 +171,10 @@ export function mapChildResultToText(result: ChildResult): string {
 export interface RunOptions {
 	/** Parent abort signal; propagated to the child session. */
 	signal?: AbortSignal;
-	/** Progress hook (minimal: "starting"/"done"). */
+	/** Progress hook (minimal: "starting"/"done" + live transcript). */
 	onStatus?: (status: string) => void;
+	/** Styled-render hook: typed transcript block snapshots per flush. */
+	onTranscript?: (blocks: TranscriptBlock[]) => void;
 }
 
 /**
@@ -201,6 +203,7 @@ export async function runDelegateTask(
 			scratchLifecycle: scope === "isolated" ? (params.scratch ?? "ephemeral") : undefined,
 			signal: options.signal,
 			onStatus: options.onStatus,
+			onTranscript: options.onTranscript,
 			onSessionReady: (handle) => {
 				// Collision fallback: a 5-char id collision is practically
 				// unreachable (~1 in 24M pairs; see shortIdFor), but if it

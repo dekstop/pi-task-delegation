@@ -10,15 +10,17 @@
  * The pure logic lives in tool.ts (SDK-free at load time) so it is testable
  * without the Pi runtime; this file only wires the tool to the extension API.
  */
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
-import { getMarkdownTheme, keyHint, SettingsManager } from "@mariozechner/pi-coding-agent";
+import type { ExtensionAPI, ThemeColor } from "@mariozechner/pi-coding-agent";
+import { getMarkdownTheme, highlightCode, keyHint, SettingsManager } from "@mariozechner/pi-coding-agent";
 import { StringEnum } from "@mariozechner/pi-ai";
 import { Markdown, Text } from "@mariozechner/pi-tui";
 import { Type } from "typebox";
 import { resolveDelegateSettings } from "./config.js";
 import { PreviewText } from "./preview.js";
-import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, splitResultMeta, tailLines } from "./tool.js";
+import { buildStyledSegments, type SegmentCache } from "./render.js";
+import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, splitResultMeta } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
+import type { TranscriptBlock } from "./executor.js";
 import { getDelegate, runningIds } from "./registry.js";
 
 const SEPARATOR_LINE = "────────────────────";
@@ -32,6 +34,19 @@ const SEPARATOR = SEPARATOR_LINE + "\n";
  * historical result in a fresh process).
  */
 let currentPreviewLines = PREVIEW_LIMIT_LINES;
+
+/**
+ * Per-delegate live-render state, keyed by tool call id (parallel delegates
+ * each have their own stream). `blocks` is the latest snapshot pushed by
+ * the executor; `cache` holds the blocks/segments as of the last styled
+ * render, so unchanged prefix blocks are not re-styled on every flush.
+ * Deleted when the run ends.
+ */
+interface LiveRenderState {
+	blocks: TranscriptBlock[];
+	cache: SegmentCache;
+}
+const liveBlocks = new Map<string, LiveRenderState>();
 
 /**
  * Read the user (`~/.pi/agent/settings.json`) and project
@@ -117,19 +132,29 @@ export default function (pi: ExtensionAPI) {
 			const last = context.lastComponent;
 			const previewComponent = isPartial && last instanceof PreviewText ? last : new PreviewText();
 			if (isPartial) {
-				// Live preview: tail the transcript, then wrap at the render
-				// width and keep the last `currentPreviewLines` *visual* rows
-				// under the header, so the panel height is monotonic (see
-				// preview.ts). Expanded shows the whole transcript, uncapped.
+				// Live preview: styled per-block segments when the executor has
+				// pushed any (keyed by tool call id), else the raw status string
+				// ("starting…"/"done"). Wrap at the render width and keep the
+				// last `currentPreviewLines` *visual* rows under the header, so
+				// the panel height is monotonic (see preview.ts). Expanded shows
+				// the whole transcript, uncapped.
+				const state = liveBlocks.get(context.toolCallId);
+				const segments =
+					state && state.blocks.length > 0
+						? buildStyledSegments(state.blocks, { fg: (color, text) => theme.fg(color as ThemeColor, text), highlight: highlightCode }, state.cache)
+						: null;
 				if (expanded) {
 					previewComponent.setHeader(SEPARATOR_LINE);
-					previewComponent.setText(content);
+					if (segments) previewComponent.setSegments(segments);
+					else previewComponent.setText(content);
 					previewComponent.setVisibleRowLimit(undefined);
 				} else {
-					const { tail, hiddenLines } = tailLines(content, currentPreviewLines);
+					const lineCount = content.split("\n").length;
+					const hiddenLines = Math.max(0, lineCount - currentPreviewLines);
 					const hintLine = hiddenLines > 0 ? `... (${hiddenLines} earlier lines${hint ? ", " + hint : ""})` : "";
 					previewComponent.setHeader(hintLine ? `${SEPARATOR_LINE}\n${hintLine}` : SEPARATOR_LINE);
-					previewComponent.setText(tail);
+					if (segments) previewComponent.setSegments(segments);
+					else previewComponent.setText(content);
 					previewComponent.setVisibleRowLimit(currentPreviewLines);
 				}
 			} else {
@@ -156,26 +181,37 @@ export default function (pi: ExtensionAPI) {
 				scope: params.scope,
 				scratch: params.scratch,
 			};
-			const outcome = await runDelegateTask(
-				toolCallId,
-				toolParams,
-				{ cwd: ctx.cwd },
-				{
-					signal,
-					onStatus: (status) => {
-						onUpdate?.({ content: [{ type: "text", text: status }], details: undefined });
+			try {
+				const outcome = await runDelegateTask(
+					toolCallId,
+					toolParams,
+					{ cwd: ctx.cwd },
+					{
+						signal,
+						onStatus: (status) => {
+							onUpdate?.({ content: [{ type: "text", text: status }], details: undefined });
+						},
+						onTranscript: (blocks) => {
+							const state = liveBlocks.get(toolCallId);
+						if (state) state.blocks = blocks;
+						else liveBlocks.set(toolCallId, { blocks, cache: { blocks: [], segments: [] } });
+						},
 					},
-				},
-			);
-			// The SDK sets isError only when execute throws; a returned value
-			// never sets the flag. Throwing is caught by the SDK and reported
-			// to the LLM, so the parent stays usable.
-			if (!outcome.ok) {
-				throw new Error(outcome.text);
+				);
+				// The SDK sets isError only when execute throws; a returned value
+				// never sets the flag. Throwing is caught by the SDK and reported
+				// to the LLM, so the parent stays usable.
+				if (!outcome.ok) {
+					throw new Error(outcome.text);
+				}
+				// `details` is required by AgentToolResult; we have no structured
+				// payload to render, so undefined (same as the built-in write tool).
+				return { content: [{ type: "text", text: outcome.text }], details: undefined };
+			} finally {
+				// The run is over: no further partial renders will style from
+				// these blocks (the final result renders from the result text).
+				liveBlocks.delete(toolCallId);
 			}
-			// `details` is required by AgentToolResult; we have no structured
-			// payload to render, so undefined (same as the built-in write tool).
-			return { content: [{ type: "text", text: outcome.text }], details: undefined };
 		},
 	});
 
