@@ -349,12 +349,151 @@ export class TranscriptBuilder {
 }
 
 /**
+ * Everything the stock tool renderers need for one tool call, accumulated
+ * from session events (see RenderModelBuilder). Rendered live in the
+ * preview via index.ts/tool-preview.ts; `cwd` is the child's working
+ * directory (project cwd, or the scratch dir for isolated scope) because
+ * the edit renderer resolves diff previews against it.
+ */
+export interface ToolCallRenderData {
+	toolName: string;
+	/** Best-known arguments — partial while the call is still streaming. */
+	args: unknown;
+	cwd: string;
+	executionStarted: boolean;
+	argsComplete: boolean;
+	isPartial: boolean;
+	isError: boolean;
+	/** Latest (partial or final) AgentToolResult: { content, details }. */
+	result?: { content: unknown[]; details?: unknown };
+}
+
+/**
+ * One renderable row of the live preview. Thinking/text merge into items
+ * (like TranscriptBuilder blocks); a tool call is a single item positioned
+ * where the call started, its data looked up in the snapshot's toolCalls.
+ */
+export type RenderModelItem =
+	| { kind: "thinking" | "text"; text: string }
+	| { kind: "tool"; toolCallId: string };
+
+/**
+ * Immutable-ish snapshot handed to the renderer on each coalesced flush.
+ * `version` increments per snapshot so consumers can cache render output
+ * by (version, width) instead of diffing the model.
+ */
+export interface RenderModelSnapshot {
+	version: number;
+	items: RenderModelItem[];
+	toolCalls: Map<string, ToolCallRenderData>;
+}
+
+/**
+ * Build the preview render model from the same session events that drive
+ * TranscriptBuilder: an ordered item list plus per-toolCallId render data.
+ * Pure — no SDK, no I/O. Deliberately separate from TranscriptBuilder:
+ * the flat log stays byte-identical while this model grows independently.
+ */
+export class RenderModelBuilder {
+	private items: RenderModelItem[] = [];
+	private toolCalls = new Map<string, ToolCallRenderData>();
+	private version = 0;
+
+	constructor(private cwd: string) {}
+
+	/**
+	 * Get (or create) the render data + item for a tool call. The item is
+	 * pushed where the call FIRST becomes visible (streamed toolcall_start,
+	 * or the tool_execution_* fallback), so call order in the preview
+	 * matches the flat transcript.
+	 */
+	private ensureToolCall(toolCallId: string): ToolCallRenderData {
+		let data = this.toolCalls.get(toolCallId);
+		if (!data) {
+			data = {
+				toolName: "",
+				args: undefined,
+				cwd: this.cwd,
+				executionStarted: false,
+				argsComplete: false,
+				isPartial: false,
+				isError: false,
+			};
+			this.toolCalls.set(toolCallId, data);
+			this.items.push({ kind: "tool", toolCallId });
+		}
+		return data;
+	}
+
+	/** Reasoning or visible-text delta; consecutive same-kind deltas merge. */
+	appendText(kind: "thinking" | "text", delta: string): void {
+		if (!delta) return;
+		const last = this.items[this.items.length - 1];
+		if (last && last.kind === kind) last.text += delta;
+		else this.items.push({ kind, text: delta });
+	}
+
+	/** toolcall_start/delta: the call began streaming; args may be partial. */
+	toolCallBegin(toolCallId: string, toolName: string | undefined, args: unknown): void {
+		const data = this.ensureToolCall(toolCallId);
+		if (toolName) data.toolName = toolName;
+		if (args !== undefined) data.args = args;
+	}
+
+	/** toolcall_end: the streamed arguments are complete. */
+	toolCallEnd(toolCallId: string, toolName: string | undefined, args: unknown): void {
+		const data = this.ensureToolCall(toolCallId);
+		if (toolName) data.toolName = toolName;
+		data.args = args;
+		data.argsComplete = true;
+	}
+
+	/** tool_execution_start: the call is executing (bash timing hooks in). */
+	executionStart(toolCallId: string, toolName: string, args: unknown): void {
+		const data = this.ensureToolCall(toolCallId);
+		if (toolName) data.toolName = toolName;
+		if (args !== undefined) data.args = args;
+		data.executionStarted = true;
+	}
+
+	/** tool_execution_update: streaming tool output. */
+	executionUpdate(toolCallId: string, args: unknown, partialResult: unknown): void {
+		const data = this.ensureToolCall(toolCallId);
+		if (args !== undefined) data.args = args;
+		if (partialResult !== undefined) data.result = partialResult as ToolCallRenderData["result"];
+		data.isPartial = true;
+	}
+
+	/** tool_execution_end: the result is final. */
+	executionEnd(toolCallId: string, toolName: string, result: unknown, isError: boolean): void {
+		const data = this.ensureToolCall(toolCallId);
+		if (toolName) data.toolName = toolName;
+		if (result !== undefined) data.result = result as ToolCallRenderData["result"];
+		data.isPartial = false;
+		data.isError = isError;
+		data.argsComplete = true;
+	}
+
+	/**
+	 * Snapshot for consumers: copies of the item list and render data so a
+	 * held snapshot never sees later mutations (the renderers run
+	 * asynchronously against it).
+	 */
+	snapshot(): RenderModelSnapshot {
+		this.version++;
+		const toolCalls = new Map<string, ToolCallRenderData>();
+		for (const [id, data] of this.toolCalls) toolCalls.set(id, { ...data });
+		return { version: this.version, items: this.items.map((item) => ({ ...item })), toolCalls };
+	}
+}
+
+/**
  * The toolCall content part carried by a streaming tool-call event
  * (toolcall_start/delta/end), or null. Providers (openai-completions,
  * anthropic) keep the block's `arguments` re-parsed as far as the stream
  * allows on every delta, so command/path can be read off the partial.
  */
-function streamingToolCallPart(ae: any): { name?: string; arguments?: unknown } | null {
+function streamingToolCallPart(ae: any): { id?: string; name?: string; arguments?: unknown } | null {
 	const part = ae?.partial?.content?.[ae.contentIndex];
 	return part && typeof part === "object" && part.type === "toolCall" ? part : null;
 }
@@ -399,6 +538,13 @@ export interface ExecuteOptions {
 	 * `onStatus` still carries the flat string.
 	 */
 	onTranscript?: (blocks: TranscriptBlock[]) => void;
+	/**
+	 * Render-model channel: called on the same coalesced flush as
+	 * onTranscript with a snapshot (see RenderModelBuilder) the TUI uses
+	 * to render tool calls via the stock tool renderers. `onStatus` and
+	 * onTranscript remain the display path; this is additive.
+	 */
+	onRenderModel?: (model: RenderModelSnapshot) => void;
 	/**
 	 * Called once the child session is created (before the task prompt runs),
 	 * with a handle exposing the session's steer(), so the caller can send
@@ -445,6 +591,7 @@ export async function executeChildTask(
 		signal,
 		onStatus,
 		onTranscript,
+		onRenderModel,
 		onSessionReady,
 	} = options;
 
@@ -487,6 +634,9 @@ export async function executeChildTask(
 	let unsubscribe: (() => void) | null = null;
 	let flushTimer: ReturnType<typeof setTimeout> | null = null;
 	const builder = new TranscriptBuilder();
+	// Parallel render model for the styled tool rendering (see above); the
+	// flat builder.text log above stays the source of truth for onStatus.
+	const renderModel = new RenderModelBuilder(childCwd);
 	let promptError: string | undefined;
 	let messages: AgentMessageLike[] = [];
 	let toolOutputTracker: Record<string, string> = {};
@@ -509,6 +659,7 @@ export async function executeChildTask(
 			emit(builder.text);
 			transcriptLog.flush(builder.text);
 			onTranscript?.(builder.snapshot());
+			onRenderModel?.(renderModel.snapshot());
 		}, 100);
 	};
 	const clearFlushTimer = () => {
@@ -573,7 +724,9 @@ export async function executeChildTask(
 						builder.toolStart(event.toolName, event.args);
 						scheduleFlush();
 					}
+					renderModel.executionStart(event.toolCallId, event.toolName, event.args);
 				} else if (event.type === "tool_execution_update") {
+					renderModel.executionUpdate(event.toolCallId, event.args, event.partialResult);
 					// partialResult.content contains accumulated output (not deltas).
 					// Track per toolCallId so we only append new text.
 					const content = event.partialResult?.content;
@@ -597,13 +750,16 @@ export async function executeChildTask(
 						builder.toolError();
 						scheduleFlush();
 					}
+					renderModel.executionEnd(event.toolCallId, event.toolName, event.result, !!event.isError);
 				} else if (event.type === "message_update") {
 					const ae = event.assistantMessageEvent;
 					if (ae?.type === "text_delta") {
 						builder.textDelta(ae.delta);
+						renderModel.appendText("text", ae.delta);
 						scheduleFlush();
 					} else if (ae?.type === "thinking_delta") {
 						builder.thinkingDelta(ae.delta);
+						renderModel.appendText("thinking", ae.delta);
 						scheduleFlush();
 					} else if (ae?.type === "toolcall_start") {
 						// Show the tool line as soon as the call starts
@@ -611,6 +767,9 @@ export async function executeChildTask(
 						// otherwise look like a hang while its arguments are
 						// generated.
 						const part = streamingToolCallPart(ae);
+						// Key the render item on the streamed id even when the
+						// name is still empty — toolcall_end fills it in.
+						if (part?.id) renderModel.toolCallBegin(part.id, part.name, part.arguments);
 						if (part?.name) {
 							builder.toolCallBegin(part.name);
 							streamCallOpen = true;
@@ -620,7 +779,13 @@ export async function executeChildTask(
 					} else if (ae?.type === "toolcall_delta") {
 						// Arguments arrive incrementally — the SDK re-parses
 						// them as far as possible on every delta — so surface
-						// command/path as soon as it is complete.
+						// command/path as soon as it is complete, and keep the
+						// render model's args as fresh as the stream allows
+						// (the renderers tolerate partial args).
+						{
+							const part = streamingToolCallPart(ae);
+							if (part?.id) renderModel.toolCallBegin(part.id, part.name, part.arguments);
+						}
 						if (!streamCallDetailShown) {
 							const part = streamingToolCallPart(ae);
 							const detail = part && toolDetailFor(part.name ?? "", part.arguments);
@@ -632,7 +797,10 @@ export async function executeChildTask(
 						}
 					} else if (ae?.type === "toolcall_end") {
 						const tc = ae.toolCall;
-						if (tc?.id) streamedToolCallIds.add(tc.id);
+						if (tc?.id) {
+							streamedToolCallIds.add(tc.id);
+							renderModel.toolCallEnd(tc.id, tc.name, tc.arguments);
+						}
 						if (tc) {
 							if (!streamCallOpen) {
 								// The line was never opened (e.g. no name at
@@ -673,6 +841,7 @@ export async function executeChildTask(
 			emit(builder.text);
 			transcriptLog.flush(builder.text);
 			onTranscript?.(builder.snapshot());
+			onRenderModel?.(renderModel.snapshot());
 		}
 
 		// 8. Snapshot the conversation (for final-message extraction).
