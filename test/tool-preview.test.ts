@@ -74,7 +74,7 @@ describe("renderToolCallLines (fake renderers)", () => {
 			argsComplete: true,
 			result: { content: [{ type: "text", text: "out" }] },
 		});
-		const lines = renderToolCallLines(holders, "c1", data, deps, 73);
+		const lines = renderToolCallLines(holders, "c1", data, deps, 73, false);
 		expect(lines).toEqual(["call({\"command\":\"ls\"})@w73", "result(p=false)@w73"]);
 		expect(calls.map((c) => c.fn)).toEqual(["renderCall", "renderResult"]);
 		const [callCtx, resultCtx] = [calls[0].ctx, calls[1].ctx];
@@ -104,16 +104,33 @@ describe("renderToolCallLines (fake renderers)", () => {
 			toolData({ isPartial: true, isError: true, result: { content: [] } }),
 			deps,
 			40,
+			false,
 		);
 		expect(calls[1].options).toEqual({ expanded: false, isPartial: true });
 		expect(calls[1].ctx.isError).toBe(true);
 		expect(calls[1].ctx.isPartial).toBe(true);
 	});
 
+	it("propagates the expanded flag to renderCall ctx and renderResult options", () => {
+		const { deps, calls } = makeFakeDeps();
+		const holders = new Map<string, ToolCallHolder>();
+		renderToolCallLines(
+			holders,
+			"c1",
+			toolData({ executionStarted: true, result: { content: [] } }),
+			deps,
+			40,
+			true,
+		);
+		expect(calls[0].ctx.expanded).toBe(true);
+		expect(calls[1].ctx.expanded).toBe(true);
+		expect(calls[1].options).toEqual({ expanded: true, isPartial: false });
+	});
+
 	it("skips renderResult when no result is known yet", () => {
 		const { deps, calls } = makeFakeDeps();
 		const holders = new Map<string, ToolCallHolder>();
-		renderToolCallLines(holders, "c1", toolData(), deps, 40);
+		renderToolCallLines(holders, "c1", toolData(), deps, 40, false);
 		expect(calls.map((c) => c.fn)).toEqual(["renderCall"]);
 	});
 
@@ -121,9 +138,9 @@ describe("renderToolCallLines (fake renderers)", () => {
 		const { deps, calls } = makeFakeDeps();
 		const holders = new Map<string, ToolCallHolder>();
 		const data = toolData();
-		renderToolCallLines(holders, "c1", data, deps, 40);
-		renderToolCallLines(holders, "c1", data, deps, 40);
-		renderToolCallLines(holders, "c2", data, deps, 40);
+		renderToolCallLines(holders, "c1", data, deps, 40, false);
+		renderToolCallLines(holders, "c1", data, deps, 40, false);
+		renderToolCallLines(holders, "c2", data, deps, 40, false);
 		// Same holder across flushes for one call: identical state object…
 		expect(calls[0].ctx.state).toBe(calls[1].ctx.state);
 		// …and the second call reuses the previous component as lastComponent.
@@ -135,7 +152,7 @@ describe("renderToolCallLines (fake renderers)", () => {
 
 	it("degrades to no lines when the definition has no renderer (unknown tool)", () => {
 		const { deps } = makeFakeDeps({ createDef: () => undefined });
-		const lines = renderToolCallLines(new Map(), "c1", toolData(), deps, 40);
+		const lines = renderToolCallLines(new Map(), "c1", toolData(), deps, 40, false);
 		expect(lines).toEqual([]);
 	});
 
@@ -152,8 +169,98 @@ describe("renderToolCallLines (fake renderers)", () => {
 			toolData({ result: { content: [] } }),
 			deps,
 			40,
+			false,
 		);
 		expect(lines).toEqual(["call"]);
+	});
+});
+
+describe("hint neutralisation", () => {
+	// The stock renderers emit `... (N more lines,` + key hint + unstyled `)`
+	// (read/write/grep/ls) or `... N more lines (ctrl+o to expand)` (bash).
+	// Nested in the preview the keybinding is a dead end — collapsed renders
+	// get a neutral muted note; expanded bash loses its "to collapse" offer.
+	function fakeHintDeps(resultLines: string[]) {
+		return makeFakeDeps({
+			createDef: () => ({
+				renderCall: () => ({ render: () => ["call"] }),
+				renderResult: () => ({ render: () => resultLines }),
+			}),
+		}).deps;
+	}
+
+	it("rewrites the read/write own-line hint to a neutral muted note", () => {
+		const hint = "\u001b[38;2;128;128;128m... (12 more lines,\u001b[39m \u001b[38;2;102;102;102mctrl+o\u001b[39m\u001b[38;2;128;128;128m to expand\u001b[39m)";
+		const deps = fakeHintDeps([hint]);
+		const lines = renderToolCallLines(
+			new Map(),
+			"c1",
+			toolData({ toolName: "read", result: { content: [] } }),
+			deps,
+			80,
+			false,
+		);
+		expect(lines[1]).toBe("<muted>... (12 more lines — preview only)</muted>");
+	});
+
+	it("rewrites the write hint that includes the total line count", () => {
+		const hint = "\u001b[38;2;128;128;128m... (5 more lines, 12 total,\u001b[39m \u001b[38;2;102;102;102mctrl+o\u001b[39m\u001b[38;2;128;128;128m to expand\u001b[39m)";
+		const deps = fakeHintDeps([hint]);
+		const lines = renderToolCallLines(
+			new Map(),
+			"c1",
+			toolData({ toolName: "write", result: { content: [] } }),
+			deps,
+			80,
+			false,
+		);
+		expect(lines[1]).toBe("<muted>... (5 more lines — preview only)</muted>");
+	});
+
+	it("rewrites the bash status-line fragment but keeps other status parts", () => {
+		const frag = "\u001b[38;2;128;128;128m... 9 more lines\u001b[39m (\u001b[38;2;102;102;102mctrl+o\u001b[39m\u001b[38;2;128;128;128m to expand\u001b[39m)";
+		const deps = fakeHintDeps([`\u001b[32mexit 0\u001b[39m ${frag} \u001b[33mtruncated\u001b[39m`]);
+		const lines = renderToolCallLines(
+			new Map(),
+			"c1",
+			toolData({ result: { content: [] } }),
+			deps,
+			80,
+			false,
+		);
+		expect(lines[1]).toContain("<muted>... (9 more lines — preview only)</muted>");
+		expect(lines[1]).toContain("\u001b[32mexit 0\u001b[39m");
+		expect(lines[1]).toContain("\u001b[33mtruncated\u001b[39m");
+		expect(lines[1]).not.toContain("to expand");
+	});
+
+	it("leaves content lines alone and drops the expanded bash collapse hint", () => {
+		// Expanded bash emits only "(ctrl+o to collapse)" — no "more lines" part.
+		const deps = fakeHintDeps(["first line", "second line", "\u001b[32mexit 0\u001b[39m (\u001b[38;2;102;102;102mctrl+o\u001b[39m\u001b[38;2;128;128;128m to collapse\u001b[39m)"]);
+		const lines = renderToolCallLines(
+			new Map(),
+			"c1",
+			toolData({ result: { content: [] } }),
+			deps,
+			80,
+			true,
+		);
+		expect(lines.slice(1)).toEqual(["first line", "second line", "\u001b[32mexit 0\u001b[39m"]);
+	});
+
+	it("does not rewrite hints in the call lines of non-write tools", () => {
+		// Guard: the neutraliser is pattern-gated; a read call line carrying
+		// no hint passes through untouched.
+		const deps = makeFakeDeps().deps;
+		const lines = renderToolCallLines(
+			new Map(),
+			"c1",
+			toolData({ toolName: "read", result: { content: [] } }),
+			deps,
+			80,
+			false,
+		);
+		expect(lines).toEqual(['call({"command":"ls"})@w80', 'result(p=false)@w80']);
 	});
 });
 
@@ -169,7 +276,7 @@ describe("buildLiveSegments", () => {
 			],
 			[["c1", toolData()]],
 		);
-		expect(buildLiveSegments(model, holders, deps, 40)).toEqual([
+		expect(buildLiveSegments(model, holders, deps, 40, false)).toEqual([
 			"<thinkingText>hmm</thinkingText>",
 			'\ncall({"command":"ls"})@w40',
 			"\ndone",
@@ -185,13 +292,13 @@ describe("buildLiveSegments", () => {
 			}),
 		});
 		const model = makeModel([{ kind: "tool", toolCallId: "c1" }], [["c1", toolData({ toolName: "read" })]]);
-		expect(buildLiveSegments(model, new Map(), deps, 40)).toEqual(["<toolTitle>→ [read]</toolTitle>"]);
+		expect(buildLiveSegments(model, new Map(), deps, 40, false)).toEqual(["<toolTitle>→ [read]</toolTitle>"]);
 	});
 
 	it("falls back to the plain tool line when there is no stock definition", () => {
 		const { deps } = makeFakeDeps({ createDef: () => undefined });
 		const model = makeModel([{ kind: "tool", toolCallId: "c1" }], [["c1", toolData({ toolName: "grep" })]]);
-		expect(buildLiveSegments(model, new Map(), deps, 40)).toEqual(["<toolTitle>→ [grep]</toolTitle>"]);
+		expect(buildLiveSegments(model, new Map(), deps, 40, false)).toEqual(["<toolTitle>→ [grep]</toolTitle>"]);
 	});
 
 	it("skips tool items whose data is missing and trims trailing newlines on text", () => {
@@ -200,7 +307,7 @@ describe("buildLiveSegments", () => {
 			{ kind: "tool", toolCallId: "missing" },
 			{ kind: "text", text: "answer\n\n\n" },
 		]);
-		expect(buildLiveSegments(model, new Map(), deps, 40)).toEqual(["answer"]);
+		expect(buildLiveSegments(model, new Map(), deps, 40, false)).toEqual(["answer"]);
 	});
 });
 
@@ -264,6 +371,7 @@ describe("real stock renderers (initTheme)", () => {
 			}),
 			deps,
 			80,
+			false,
 		);
 		const out = lines.join("\n");
 		expect(out).toContain("$ echo hello");
@@ -287,6 +395,7 @@ describe("real stock renderers (initTheme)", () => {
 			}),
 			deps,
 			80,
+			false,
 		);
 		const partialHolder = holders.get("real-bash-partial");
 		expect(partialHolder?.state.interval).toBeDefined();
@@ -319,11 +428,46 @@ describe("real stock renderers (initTheme)", () => {
 				}),
 				deps,
 				80,
-			);
+				false,
+		);
 			const out = lines.join("\n");
 			expect(out).toContain("sample.txt");
 			expect(out).toContain("first line");
 			expect(out).toContain("second line");
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("read of a long file shows the neutral note collapsed and the full content expanded", () => {
+		initTheme();
+		const theme = (globalThis as any)[Symbol.for("@mariozechner/pi-coding-agent:theme")];
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tp-read-long-"));
+		try {
+			const longText = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
+			fs.writeFileSync(path.join(dir, "long.txt"), longText);
+			const deps: ToolPreviewDeps = {
+				createDef: (_toolName, cwd) => createReadToolDefinition(cwd),
+				styleDeps: { fg: (c, t) => t, highlight: (c) => [c] },
+				theme,
+			};
+			const data = toolData({
+				toolName: "read",
+				args: { path: "long.txt" },
+				cwd: dir,
+				argsComplete: true,
+				result: { content: [{ type: "text", text: longText }] },
+			});
+			const collapsed = renderToolCallLines(new Map(), "c-collapsed", data, deps, 80, false).join("\n");
+			// The stock hint (with its dead ctrl+o offer) must be gone, replaced
+			// by the neutral note; only the 10-line preview remains.
+			expect(collapsed).not.toContain("to expand");
+			expect(collapsed).toContain("... (20 more lines — preview only)");
+			expect(collapsed).toContain("line 10");
+			expect(collapsed).not.toContain("line 11\n");
+			const expanded = renderToolCallLines(new Map(), "c-expanded", data, deps, 80, true).join("\n");
+			expect(expanded).toContain("line 30");
+			expect(expanded).not.toContain("preview only");
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}

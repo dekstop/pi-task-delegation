@@ -50,6 +50,50 @@ function trimTrailingEmpty(lines: string[]): string[] {
 	return out;
 }
 
+/** Neutral replacement for the stock "ctrl+o to expand" truncation hints. */
+function hintNote(remaining: string): string {
+	return `... (${remaining} more lines — preview only)`;
+}
+
+/** Strip ANSI colour codes for pattern detection. */
+function stripAnsi(line: string): string {
+	return line.replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+/**
+ * The stock renderers bake truncation hints that offer ctrl+o expansion,
+ * but nested in the delegate preview that keybinding is a dead end (it
+ * expands the delegate's own result, not the nested call) — and the
+ * renderers' close bracket paints unstyled (upstream pi bug, T-030).
+ * Rewrite the hints while collapsed; when expanded, bash's status line
+ * offers "(ctrl+o to collapse)" instead, which is equally dead — drop it.
+ */
+function neutraliseHints(lines: string[], fg: StyleDeps["fg"], expanded: boolean): void {
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
+		if (!expanded) {
+			const plain = stripAnsi(line);
+			// read/write/grep/ls: the hint is a whole line — `... (N more lines,` + key hint + `)`.
+			const own = /^\.\.\. \((\d+) more lines[^)]*to expand[^)]*\)$/.exec(plain.trimEnd());
+			if (own) {
+				lines[i] = fg("muted", hintNote(own[1]));
+				continue;
+			}
+			// bash: the hint is a fragment of a status line — `... N more lines` +
+			// ` (ctrl+o to expand)` (an ANSI reset sits between the count and the paren).
+			if (plain.includes("more lines") && plain.includes("to expand")) {
+				lines[i] = line.replace(
+					/\.\.\. (\d+) more lines(?:\x1b\[[0-9;]*m)*\s*\([^()]*to expand[^()]*\)/,
+					(_m, n: string) => fg("muted", hintNote(n)),
+				);
+			}
+		} else if (line.includes("to collapse")) {
+			// Expanded bash status line: the collapse hint refers to the delegate, not this call.
+			lines[i] = line.replace(/\s*\([^()]*to collapse[^()]*\)/, "");
+		}
+	}
+}
+
 /**
  * Render one tool call (+ its result, when known) through the stock
  * renderers at `width`, returning the rendered lines. Mirrors
@@ -57,6 +101,11 @@ function trimTrailingEmpty(lines: string[]): string[] {
  * spacer or hide-when-empty): renderCall first, then renderResult —
  * order matters for bash, whose renderCall records state.startedAt
  * before a partial renderResult starts its elapsed-time timer.
+ *
+ * `expanded` mirrors the delegate's expansion state: nested renderers
+ * show their full content when the delegate is expanded (no truncation
+ * hints), and the stock expand/collapse hints are neutralised while
+ * collapsed (see neutraliseHints).
  */
 export function renderToolCallLines(
 	holders: Map<string, ToolCallHolder>,
@@ -64,6 +113,7 @@ export function renderToolCallLines(
 	data: ToolCallRenderData,
 	deps: ToolPreviewDeps,
 	width: number,
+	expanded: boolean,
 ): string[] {
 	let holder = holders.get(toolCallId);
 	const def = holder?.def ?? deps.createDef(data.toolName, data.cwd);
@@ -82,7 +132,7 @@ export function renderToolCallLines(
 		// re-I/O for identical args).
 		invalidate: () => {},
 		state: holder.state,
-		expanded: false,
+		expanded,
 		showImages: false,
 	};
 	holder.callComponent = def.renderCall(data.args, deps.theme, {
@@ -95,10 +145,13 @@ export function renderToolCallLines(
 		lastComponent: holder.callComponent,
 	});
 	const lines: string[] = holder.callComponent?.render(width) ?? [];
+	// write's call component previews the file content and carries the same
+	// truncation hint — neutralise both the call and result lines.
+	neutraliseHints(lines, deps.styleDeps.fg, expanded);
 	if (data.result !== undefined && typeof def.renderResult === "function") {
 		holder.resultComponent = def.renderResult(
 			{ content: data.result.content, details: data.result.details },
-			{ expanded: false, isPartial: data.isPartial },
+			{ expanded, isPartial: data.isPartial },
 			deps.theme,
 			{
 				...ctxBase,
@@ -111,7 +164,10 @@ export function renderToolCallLines(
 			},
 		);
 		const resultLines = holder.resultComponent?.render(width);
-		if (resultLines) lines.push(...resultLines);
+		if (resultLines) {
+			neutraliseHints(resultLines, deps.styleDeps.fg, expanded);
+			lines.push(...resultLines);
+		}
 	}
 	return trimTrailingEmpty(lines);
 }
@@ -120,13 +176,15 @@ export function renderToolCallLines(
  * Build the whole live-preview body as segments at `width`: thinking/text
  * items styled as before (width-independent), tool items rendered through
  * the stock renderers. Renderer failures degrade to the plain "→ [tool]"
- * line rather than breaking the preview.
+ * line rather than breaking the preview. `expanded` is forwarded to the
+ * stock renderers (see renderToolCallLines).
  */
 export function buildLiveSegments(
 	model: RenderModelSnapshot,
 	holders: Map<string, ToolCallHolder>,
 	deps: ToolPreviewDeps,
 	width: number,
+	expanded: boolean,
 ): string[] {
 	const segments: string[] = [];
 	let started = false;
@@ -140,7 +198,7 @@ export function buildLiveSegments(
 			if (!data) continue;
 			let segment: string | null = null;
 			try {
-				const lines = renderToolCallLines(holders, item.toolCallId, data, deps, width);
+				const lines = renderToolCallLines(holders, item.toolCallId, data, deps, width, expanded);
 				if (lines.length > 0) segment = lines.join("\n");
 			} catch {
 				// Renderer threw (unexpected args shape, theme hiccup): fall

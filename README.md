@@ -86,19 +86,24 @@ Long output is collapsed by default; `ctrl+o` (the global Pi expand shortcut) re
 The live transcript is styled per section. Tool calls and tool output are
 rendered by Pi's **actual tool renderers**, so they look exactly like the
 main agent's session: bash shows a bold `$ command` line with its coloured
-output (collapsed to the last 5 lines with an expand hint while running),
-read/write show the path with syntax-highlighted content, and edit shows a
-live diff preview. Reasoning uses the main agent's reasoning colour
-(`thinkingText`), the child's visible output is normal brightness, and
-fenced code blocks are syntax highlighted — including fences that are still
-unclosed mid-stream. A tool call appears as soon as the call starts
-streaming, with its command or path shown as soon as they are known from
+output (collapsed to the last 5 lines while running), read/write show the
+path with syntax-highlighted content, and edit shows a live diff preview.
+Nested truncation is marked with a neutral muted `... (N more lines —
+preview only)` note instead of the stock `ctrl+o to expand` hint — inside
+the preview that shortcut expands the delegate itself, not the nested call.
+Expanding the delegate (`ctrl+o`) expands the nested output too: the
+renderers receive the delegate's expanded state, so truncated previews
+become full content with no hints. Reasoning uses the main agent's
+reasoning colour (`thinkingText`), the child's visible output is normal
+brightness, and fenced code blocks are syntax highlighted — including
+fences that are still unclosed mid-stream. A tool call appears as soon as
+the call starts streaming, with its command or path shown as soon as they are known from
 the argument stream — so a long `edit`/`write`/bash call in progress never
 looks like a hang. Sections are separated by a blank line, so reasoning,
 output, and tool calls never run into each other. Rendering is incremental:
-renderer output is cached per (transcript version, width), and unchanged
-blocks are not re-wrapped or re-highlighted, so long transcripts stay cheap
-even with the full preview expanded.
+renderer output is cached per (transcript version, render width, expanded
+state), and unchanged blocks are not re-wrapped or re-highlighted, so long
+transcripts stay cheap even with the full preview expanded.
 
 The live transcript is capped at the last N *visual* rows (N defaults to 10; see Configuration): it is wrapped at the panel width and only the last N wrapped rows are kept, under the separator and `... (x earlier lines)` hint. Because the delegate transcript only grows and the cap is tail-anchored, the panel height climbs to the cap and then stays pinned — it never shrinks mid-run. That keeps the TUI stable (Pi's differential renderer does not re-anchor content after a frame shrinks — tracked upstream) and leaves no blank lines inside the output background. The final result renders at its natural height; the shrink when the delegate completes is harmless, as the session continues and the vertical space fills back in.
 

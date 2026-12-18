@@ -60,7 +60,7 @@ interface LiveRenderState {
 	blocks: TranscriptBlock[];
 	cache: SegmentCache;
 	model: RenderModelSnapshot | null;
-	renderCache: { version: number; width: number; segments: string[] } | null;
+	renderCache: { version: number; width: number; expanded: boolean; segments: string[] } | null;
 	holders: Map<string, ToolCallHolder>;
 }
 const liveBlocks = new Map<string, LiveRenderState>();
@@ -104,8 +104,8 @@ function createStockToolDefinition(toolName: string, cwd: string): any {
 /**
  * Install the width-aware segment provider on the live preview: the stock
  * tool renderers run at the actual render width inside PreviewText.render,
- * with output cached by (model version, width) so renderer invocation stays
- * off the per-frame path. The component is invalidated because the provider
+ * with output cached by (model version, width, expanded) so renderer
+ * invocation stays off the per-frame path. The component is invalidated because the provider
  * path does not swap the segments array identity the render cache keys on.
  */
 function setToolSegmentProvider(
@@ -113,12 +113,13 @@ function setToolSegmentProvider(
 	state: LiveRenderState,
 	model: RenderModelSnapshot,
 	deps: ToolPreviewDeps,
+	expanded: boolean,
 ): void {
 	component.setSegmentProvider((width: number) => {
 		const rc = state.renderCache;
-		if (rc && rc.version === model.version && rc.width === width) return rc.segments;
-		const segments = buildLiveSegments(model, state.holders, deps, width);
-		state.renderCache = { version: model.version, width, segments };
+		if (rc && rc.version === model.version && rc.width === width && rc.expanded === expanded) return rc.segments;
+		const segments = buildLiveSegments(model, state.holders, deps, width, expanded);
+		state.renderCache = { version: model.version, width, expanded, segments };
 		return segments;
 	});
 	component.invalidate();
@@ -236,7 +237,7 @@ export default function (pi: ExtensionAPI) {
 				if (expanded) {
 					previewComponent.setHeader(SEPARATOR_LINE);
 					if (useRenderers && state && model && deps) {
-						setToolSegmentProvider(previewComponent, state, model, deps);
+						setToolSegmentProvider(previewComponent, state, model, deps, true);
 					} else if (segments) previewComponent.setSegments(segments);
 					else previewComponent.setText(content);
 					previewComponent.setVisibleRowLimit(undefined);
@@ -246,7 +247,7 @@ export default function (pi: ExtensionAPI) {
 					const hintLine = hiddenLines > 0 ? `... (${hiddenLines} earlier lines${hint ? ", " + hint : ""})` : "";
 					previewComponent.setHeader(hintLine ? `${SEPARATOR_LINE}\n${hintLine}` : SEPARATOR_LINE);
 					if (useRenderers && state && model && deps) {
-						setToolSegmentProvider(previewComponent, state, model, deps);
+						setToolSegmentProvider(previewComponent, state, model, deps, false);
 					} else if (segments) previewComponent.setSegments(segments);
 					else previewComponent.setText(content);
 					previewComponent.setVisibleRowLimit(currentPreviewLines);
