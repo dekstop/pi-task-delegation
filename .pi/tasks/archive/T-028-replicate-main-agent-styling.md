@@ -114,7 +114,17 @@ T-028.1/2 (colours return via the renderers, not hand-picked).
    is gone at render time, the renderer's error path is acceptable; don't
    add workarounds unless a hard need appears.
 
-### Next
-T-028.0 spike DONE (feasible — see archive/T-028.0 + .pi/research-spike-T028.md).
-Next: T-028.1 (tool headers via real renderers). Design checkpoint raised:
-width-aware segment generation + where per-call renderer state lives.
+## Outcome (2026-12-18) — COMPLETE
+Implemented per `.pi/specs/T-028-renderer-reuse.md` in three steps:
+- T-028.1: width-aware segment provider on PreviewText (renderers bake width
+  into output; provider cached by model version + width).
+- T-028.2: executor render model — `RenderModelBuilder` + `onRenderModel`
+  snapshots on the same coalesced flush; flat log untouched.
+- T-028.3: `src/tool-preview.ts` invokes the ACTUAL stock renderers
+  (createBashToolDefinition etc. → renderCall/renderResult) — bare coloured
+  lines, no box-in-box chrome; edit keeps its own box (renderer draws it);
+  bash 1s interval cleared on completion + run end; thinking →
+  `thinkingText`, footer → `muted`.
+T-028.4 (optional, nesting real ToolExecutionComponents) stays rejected by
+Decision 1; edit diffs are covered by edit's own renderer. Not verified:
+in-TUI smoke test (manual). Subtasks archived with this task.
