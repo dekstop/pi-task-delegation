@@ -49,8 +49,8 @@ describe("splitCodeFences", () => {
 });
 
 describe("styleBlock", () => {
-	it("colours thinking dim", () => {
-		expect(styleBlock(block("thinking", "hmm"), deps)).toBe("<dim>hmm</dim>");
+	it("colours thinking with the stock thinkingText", () => {
+		expect(styleBlock(block("thinking", "hmm"), deps)).toBe("<thinkingText>hmm</thinkingText>");
 	});
 
 	it("colours the tool tag but not the command", () => {
@@ -90,7 +90,7 @@ describe("buildStyledSegments", () => {
 			[block("thinking", "t"), block("text", "a"), block("toolStart", "→ [read] f")],
 			deps,
 		);
-		expect(segments).toEqual(["<dim>t</dim>", "\na", "\n<toolTitle>→ [read]</toolTitle> f"]);
+		expect(segments).toEqual(["<thinkingText>t</thinkingText>", "\na", "\n<toolTitle>→ [read]</toolTitle> f"]);
 	});
 
 	it("keeps tool output unhighlighted in segments", () => {

@@ -7,7 +7,7 @@
  * and node:crypto.
  */
 import { createHash } from "node:crypto";
-import { executeChildTask, type ChildResult, type TranscriptBlock } from "./executor.js";
+import { executeChildTask, type ChildResult, type RenderModelSnapshot, type TranscriptBlock } from "./executor.js";
 import { getDelegate, registerDelegate, unregisterDelegate } from "./registry.js";
 
 /** Validated tool parameters. */
@@ -175,6 +175,8 @@ export interface RunOptions {
 	onStatus?: (status: string) => void;
 	/** Styled-render hook: typed transcript block snapshots per flush. */
 	onTranscript?: (blocks: TranscriptBlock[]) => void;
+	/** Render-model hook: stock-renderer input snapshots per flush (see executor.ts). */
+	onRenderModel?: (model: RenderModelSnapshot) => void;
 }
 
 /**
@@ -204,6 +206,7 @@ export async function runDelegateTask(
 			signal: options.signal,
 			onStatus: options.onStatus,
 			onTranscript: options.onTranscript,
+			onRenderModel: options.onRenderModel,
 			onSessionReady: (handle) => {
 				// Collision fallback: a 5-char id collision is practically
 				// unreachable (~1 in 24M pairs; see shortIdFor), but if it

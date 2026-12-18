@@ -79,27 +79,30 @@ Long output is collapsed by default; `ctrl+o` (the global Pi expand shortcut) re
 
 | State | Rendering | Syntax highlighting |
 |-------|-----------|---------------------|
-| Live transcript (while running) | Styled plain text, last N *visual* (post-wrap) rows (default 10) under a separator + hint | Yes — fenced code blocks (including ones still streaming) |
+| Live transcript (while running) | Stock Pi tool styling + styled text, last N *visual* (post-wrap) rows (default 10) under a separator + hint | Yes — fenced code blocks (including ones still streaming) |
 | Final result, collapsed | Plain text, collapsed to the first N lines (default 10) | No |
 | Final result, expanded (`ctrl+o`) | Markdown (`getMarkdownTheme()`) | Yes — fenced code blocks |
 
-The live transcript is styled per section: reasoning is dim, the child's
-visible output is normal brightness, tool-call tags (`→ [bash]`) use the tool
-title colour while the command, file path and output that follow stay
-unhighlighted (only a trailing ✗ on an errored call is coloured, red), and
+The live transcript is styled per section. Tool calls and tool output are
+rendered by Pi's **actual tool renderers**, so they look exactly like the
+main agent's session: bash shows a bold `$ command` line with its coloured
+output (collapsed to the last 5 lines with an expand hint while running),
+read/write show the path with syntax-highlighted content, and edit shows a
+live diff preview. Reasoning uses the main agent's reasoning colour
+(`thinkingText`), the child's visible output is normal brightness, and
 fenced code blocks are syntax highlighted — including fences that are still
-unclosed mid-stream. A tool call line appears as soon as the call starts
-streaming (`→ [edit]`), with its command or path appended as soon as they are
-known from the argument stream — so a long `edit`/`write`/bash call in
-progress never looks like a hang. Sections are separated by a blank line, so
-reasoning, output, and tool calls never run into each other; the same
-breaks make the transcript log file readable. Rendering is incremental: only
-the growing block is re-wrapped/re-highlighted between updates, so long
-transcripts stay cheap even with the full preview expanded.
+unclosed mid-stream. A tool call appears as soon as the call starts
+streaming, with its command or path shown as soon as they are known from
+the argument stream — so a long `edit`/`write`/bash call in progress never
+looks like a hang. Sections are separated by a blank line, so reasoning,
+output, and tool calls never run into each other. Rendering is incremental:
+renderer output is cached per (transcript version, width), and unchanged
+blocks are not re-wrapped or re-highlighted, so long transcripts stay cheap
+even with the full preview expanded.
 
 The live transcript is capped at the last N *visual* rows (N defaults to 10; see Configuration): it is wrapped at the panel width and only the last N wrapped rows are kept, under the separator and `... (x earlier lines)` hint. Because the delegate transcript only grows and the cap is tail-anchored, the panel height climbs to the cap and then stays pinned — it never shrinks mid-run. That keeps the TUI stable (Pi's differential renderer does not re-anchor content after a frame shrinks — tracked upstream) and leaves no blank lines inside the output background. The final result renders at its natural height; the shrink when the delegate completes is harmless, as the session continues and the vertical space fills back in.
 
-The delegate's live transcript (tool calls, tool output, assistant text) is written to `<tmpdir>/pi-delegate-<task-id>.log` as the run proceeds — the child session is in-memory, so this log is the only persistent record of what the delegate did. `tail -f` it while a delegate works, or read the whole story afterwards. In the TUI the path is shown below the result text (as a dim footer, so long output can't hide it); it is also part of the result the model sees as `[Delegate transcript: …]`, so the model can use it for follow-ups too. Nothing is written for runs that produce no transcript.
+The delegate's live transcript (tool calls, tool output, assistant text) is written to `<tmpdir>/pi-delegate-<task-id>.log` as the run proceeds — the child session is in-memory, so this log is the only persistent record of what the delegate did. `tail -f` it while a delegate works, or read the whole story afterwards. In the TUI the path is shown below the result text (as a muted footer, so long output can't hide it); it is also part of the result the model sees as `[Delegate transcript: …]`, so the model can use it for follow-ups too. Nothing is written for runs that produce no transcript.
 
 ## Configuration
 

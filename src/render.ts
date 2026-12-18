@@ -7,7 +7,9 @@
  * testable without the Pi runtime.
  *
  * Colour map (pi theme keys):
- * - thinking   → "dim"      (grey reasoning)
+ * - thinking   → "thinkingText" (the same colour the main agent's
+ *   reasoning uses — readable on the preview's tinted box, where the
+ *   old "dim" was too close to the background)
  * - text       → default bright; fenced code → highlightCode
  * - toolStart  → "toolTitle" on the "→ [tool]" tag, rest default
  * - toolOutput → default; trailing " ✗" → "error" (only the error marker
@@ -65,7 +67,7 @@ export function styleBlock(block: TranscriptBlock, deps: StyleDeps): string {
 	const { fg, highlight } = deps;
 	switch (block.kind) {
 		case "thinking":
-			return fg("dim", block.text);
+			return fg("thinkingText", block.text);
 		case "toolStart": {
 			// Colour just the "→ [tool]" tag; keep the command/path default.
 			const m = /^(→ \[\w+\])/.exec(block.text);

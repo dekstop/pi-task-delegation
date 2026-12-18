@@ -11,7 +11,16 @@
  * without the Pi runtime; this file only wires the tool to the extension API.
  */
 import type { ExtensionAPI, ThemeColor } from "@mariozechner/pi-coding-agent";
-import { getMarkdownTheme, highlightCode, keyHint, SettingsManager } from "@mariozechner/pi-coding-agent";
+import {
+	createBashToolDefinition,
+	createEditToolDefinition,
+	createReadToolDefinition,
+	createWriteToolDefinition,
+	getMarkdownTheme,
+	highlightCode,
+	keyHint,
+	SettingsManager,
+} from "@mariozechner/pi-coding-agent";
 import { StringEnum } from "@mariozechner/pi-ai";
 import { Markdown, Text } from "@mariozechner/pi-tui";
 import { Type } from "typebox";
@@ -20,7 +29,8 @@ import { PreviewText } from "./preview.js";
 import { buildStyledSegments, type SegmentCache } from "./render.js";
 import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, splitResultMeta } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
-import type { TranscriptBlock } from "./executor.js";
+import type { RenderModelSnapshot, TranscriptBlock } from "./executor.js";
+import { buildLiveSegments, clearCompletedToolTimers, disposeToolCallHolders, type ToolCallHolder, type ToolPreviewDeps } from "./tool-preview.js";
 import { getDelegate, runningIds } from "./registry.js";
 
 const SEPARATOR_LINE = "────────────────────";
@@ -40,13 +50,79 @@ let currentPreviewLines = PREVIEW_LIMIT_LINES;
  * each have their own stream). `blocks` is the latest snapshot pushed by
  * the executor; `cache` holds the blocks/segments as of the last styled
  * render, so unchanged prefix blocks are not re-styled on every flush.
- * Deleted when the run ends.
+ * `model` is the latest render-model snapshot (tool rendering); `renderCache`
+ * caches renderer output by (model version, width) so the stock renderers
+ * run only when the model or width changed, not per frame; `holders` holds
+ * per-toolCallId renderer state (see tool-preview.ts). Deleted when the run
+ * ends.
  */
 interface LiveRenderState {
 	blocks: TranscriptBlock[];
 	cache: SegmentCache;
+	model: RenderModelSnapshot | null;
+	renderCache: { version: number; width: number; segments: string[] } | null;
+	holders: Map<string, ToolCallHolder>;
 }
 const liveBlocks = new Map<string, LiveRenderState>();
+
+function liveStateFor(toolCallId: string): LiveRenderState {
+	let state = liveBlocks.get(toolCallId);
+	if (!state) {
+		state = {
+			blocks: [],
+			cache: { blocks: [], segments: [] },
+			model: null,
+			renderCache: null,
+			holders: new Map(),
+		};
+		liveBlocks.set(toolCallId, state);
+	}
+	return state;
+}
+
+/**
+ * Map a child tool name to the stock tool definition that renders it (the
+ * Pi root factories; bound to the child's cwd because edit resolves its
+ * disk-based diff preview against it). Undefined for tools without a stock
+ * renderer — the preview then falls back to the plain "→ [tool]" line.
+ */
+function createStockToolDefinition(toolName: string, cwd: string): any {
+	switch (toolName) {
+		case "bash":
+			return createBashToolDefinition(cwd);
+		case "read":
+			return createReadToolDefinition(cwd);
+		case "edit":
+			return createEditToolDefinition(cwd);
+		case "write":
+			return createWriteToolDefinition(cwd);
+		default:
+			return undefined;
+	}
+}
+
+/**
+ * Install the width-aware segment provider on the live preview: the stock
+ * tool renderers run at the actual render width inside PreviewText.render,
+ * with output cached by (model version, width) so renderer invocation stays
+ * off the per-frame path. The component is invalidated because the provider
+ * path does not swap the segments array identity the render cache keys on.
+ */
+function setToolSegmentProvider(
+	component: PreviewText,
+	state: LiveRenderState,
+	model: RenderModelSnapshot,
+	deps: ToolPreviewDeps,
+): void {
+	component.setSegmentProvider((width: number) => {
+		const rc = state.renderCache;
+		if (rc && rc.version === model.version && rc.width === width) return rc.segments;
+		const segments = buildLiveSegments(model, state.holders, deps, width);
+		state.renderCache = { version: model.version, width, segments };
+		return segments;
+	});
+	component.invalidate();
+}
 
 /**
  * Read the user (`~/.pi/agent/settings.json`) and project
@@ -132,20 +208,36 @@ export default function (pi: ExtensionAPI) {
 			const last = context.lastComponent;
 			const previewComponent = isPartial && last instanceof PreviewText ? last : new PreviewText();
 			if (isPartial) {
-				// Live preview: styled per-block segments when the executor has
-				// pushed any (keyed by tool call id), else the raw status string
+				// Live preview. Preferred path: the render model renders tool
+				// calls through Pi's ACTUAL stock tool renderers at the render
+				// width (they bake width into their output) — a width-aware
+				// segment provider, cached by (model version, width). Fallbacks:
+				// the pre-coloured block segments, else the raw status string
 				// ("starting…"/"done"). Wrap at the render width and keep the
 				// last `currentPreviewLines` *visual* rows under the header, so
 				// the panel height is monotonic (see preview.ts). Expanded shows
 				// the whole transcript, uncapped.
 				const state = liveBlocks.get(context.toolCallId);
+				const model = state?.model ?? null;
+				const useRenderers = !!(state && model && model.items.length > 0);
 				const segments =
-					state && state.blocks.length > 0
+					!useRenderers && state && state.blocks.length > 0
 						? buildStyledSegments(state.blocks, { fg: (color, text) => theme.fg(color as ThemeColor, text), highlight: highlightCode }, state.cache)
 						: null;
+				const deps: ToolPreviewDeps | null = useRenderers && state && model
+					? {
+							createDef: createStockToolDefinition,
+							styleDeps: { fg: (color, text) => theme.fg(color as ThemeColor, text), highlight: highlightCode },
+							// The real TUI theme — read/edit/write renderers
+							// throw on an undefined theme.
+							theme,
+						}
+					: null;
 				if (expanded) {
 					previewComponent.setHeader(SEPARATOR_LINE);
-					if (segments) previewComponent.setSegments(segments);
+					if (useRenderers && state && model && deps) {
+						setToolSegmentProvider(previewComponent, state, model, deps);
+					} else if (segments) previewComponent.setSegments(segments);
 					else previewComponent.setText(content);
 					previewComponent.setVisibleRowLimit(undefined);
 				} else {
@@ -153,7 +245,9 @@ export default function (pi: ExtensionAPI) {
 					const hiddenLines = Math.max(0, lineCount - currentPreviewLines);
 					const hintLine = hiddenLines > 0 ? `... (${hiddenLines} earlier lines${hint ? ", " + hint : ""})` : "";
 					previewComponent.setHeader(hintLine ? `${SEPARATOR_LINE}\n${hintLine}` : SEPARATOR_LINE);
-					if (segments) previewComponent.setSegments(segments);
+					if (useRenderers && state && model && deps) {
+						setToolSegmentProvider(previewComponent, state, model, deps);
+					} else if (segments) previewComponent.setSegments(segments);
 					else previewComponent.setText(content);
 					previewComponent.setVisibleRowLimit(currentPreviewLines);
 				}
@@ -168,7 +262,7 @@ export default function (pi: ExtensionAPI) {
 				previewComponent.setHeader("");
 				previewComponent.setText(SEPARATOR + preview.text);
 				previewComponent.setVisibleRowLimit(undefined);
-				previewComponent.setFooter(metaLines.map((line) => theme.fg("dim", line)));
+				previewComponent.setFooter(metaLines.map((line) => theme.fg("muted", line)));
 			}
 			return previewComponent;
 		},
@@ -192,9 +286,17 @@ export default function (pi: ExtensionAPI) {
 							onUpdate?.({ content: [{ type: "text", text: status }], details: undefined });
 						},
 						onTranscript: (blocks) => {
-							const state = liveBlocks.get(toolCallId);
-						if (state) state.blocks = blocks;
-						else liveBlocks.set(toolCallId, { blocks, cache: { blocks: [], segments: [] } });
+							liveStateFor(toolCallId).blocks = blocks;
+						},
+						onRenderModel: (model) => {
+							const state = liveStateFor(toolCallId);
+							state.model = model;
+							// Completed tool calls no longer need bash's 1s
+							// elapsed-time timer (backstop for the final
+							// non-partial render, which clears it itself when
+							// it renders). Holders survive; they are dropped
+							// (intervals cleared) when the run ends.
+							clearCompletedToolTimers(model, state.holders);
 						},
 					},
 				);
@@ -210,6 +312,11 @@ export default function (pi: ExtensionAPI) {
 			} finally {
 				// The run is over: no further partial renders will style from
 				// these blocks (the final result renders from the result text).
+				// Drop the renderer holders, clearing any bash elapsed-time
+				// interval — a partial result that never got finalised would
+				// otherwise hold the event loop forever.
+				const state = liveBlocks.get(toolCallId);
+				if (state) disposeToolCallHolders(state.holders);
 				liveBlocks.delete(toolCallId);
 			}
 		},
