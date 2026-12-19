@@ -111,6 +111,8 @@ export interface FinalizeResult {
 	ok: boolean;
 	output?: string;
 	error?: string;
+	/** True when the run completed but produced no final text answer. */
+	noFinalAnswer?: boolean;
 }
 
 /**
@@ -121,12 +123,13 @@ export interface FinalizeResult {
  *   answer) → failure, never success;
  * - stopReason "length" with partial text → success, but flagged as
  *   incomplete;
- * - any other success with empty/whitespace-only final text → failure:
- *   the child's last assistant message carried no answer text (e.g. a local
- *   thinking model that streamed its whole final response as reasoning
- *   content, or a stream that ended before the answer). The work may still
- *   be complete, so the error points at the transcript tail — which the flat
- *   log cannot distinguish from real output.
+ * - any other success with empty/whitespace-only final text → a flagged
+ *   completion (noFinalAnswer): the child's last assistant message carried
+ *   no answer text (e.g. a local thinking model that streamed its whole
+ *   final response as reasoning content, or a stream that ended before the
+ *   answer). The work may still be complete, so the result plainly reports
+ *   that no final answer was produced and points at the transcript, instead
+ *   of silently passing empty output or crying failure.
  * - otherwise → the final text as-is.
  * Pure: no I/O.
  */
@@ -156,11 +159,9 @@ export function finalizeChildOutcome(input: FinalizeInput): FinalizeResult {
 	}
 	if (!output.trim()) {
 		return {
-			ok: false,
-			error: appendPartialTranscript(
-				"delegate finished without a final text answer (its last assistant message carried no text — e.g. reasoning-only output); the work may still be complete — check the transcript tail below before retrying",
-				live,
-			),
+			ok: true,
+			noFinalAnswer: true,
+			output: "[delegate completed without producing a final text answer — the work may still be complete; check the transcript tail before retrying]",
 		};
 	}
 	return { ok: true, output };
@@ -943,7 +944,7 @@ export async function executeChildTask(
 		}
 	}
 
-	transcriptLog.finalize("finished");
+	transcriptLog.finalize(finalized.noFinalAnswer ? "finished without a final text answer" : "finished");
 	emit("done");
 	return {
 		ok: true,

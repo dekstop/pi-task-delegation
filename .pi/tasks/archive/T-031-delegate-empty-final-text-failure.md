@@ -34,19 +34,25 @@ only the clean-stop-without-text shape is silent.
 
 ## Fix
 
-`finalizeChildOutcome`: success-path empty/whitespace output → failure with a
-descriptive error + transcript tail (parent can see the work may be complete
-and read the report from the log). No SDK-level changes.
+`finalizeChildOutcome`: success-path empty/whitespace output → a flagged
+completion (`noFinalAnswer`): the result plainly reports that no final text
+answer was produced and points at the transcript tail, instead of silently
+passing empty output or crying failure (the work may be complete — a hard
+failure invites retries of already-done work). Log trailer reflects it too.
+No SDK-level changes.
 
 ## Outcome (2026-12-19)
 Fix landed in `finalizeChildOutcome` (src/executor.ts): success-path
-empty/whitespace output is now a failure carrying the transcript tail.
-2 unit tests added; full suite 222 passing; tsc clean. Repro harness
+empty/whitespace output is now a flagged completion (noFinalAnswer) that
+reports "no final text answer" + points at the transcript. Refinement
+2026-12-19 after review: initially shipped as a hard failure ("Delegate
+failed: ...") — too harsh, since the work may be complete; reworded to a
+plain flagged completion. 2 unit tests; full suite passing; tsc clean. Repro harness
 deleted (depended on runtime packages and hung under vitest); the
 mechanism + evidence are recorded above.
 
 ## Acceptance criteria
-- [x] Empty output after a "stop"/"toolUse" success finalises as a failure carrying the transcript tail.
+- [x] Empty output after a "stop"/"toolUse" success finalises as a flagged completion (noFinalAnswer), never a silent empty success.
 - [x] Existing length/stop/error/abort handling unchanged.
 - [x] Unit tests cover the new case; full suite passes.
 
