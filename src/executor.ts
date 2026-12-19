@@ -121,6 +121,12 @@ export interface FinalizeResult {
  *   answer) → failure, never success;
  * - stopReason "length" with partial text → success, but flagged as
  *   incomplete;
+ * - any other success with empty/whitespace-only final text → failure:
+ *   the child's last assistant message carried no answer text (e.g. a local
+ *   thinking model that streamed its whole final response as reasoning
+ *   content, or a stream that ended before the answer). The work may still
+ *   be complete, so the error points at the transcript tail — which the flat
+ *   log cannot distinguish from real output.
  * - otherwise → the final text as-is.
  * Pure: no I/O.
  */
@@ -146,6 +152,15 @@ export function finalizeChildOutcome(input: FinalizeInput): FinalizeResult {
 		return {
 			ok: true,
 			output: `[Warning: delegate hit its length limit; output may be incomplete]\n${output}`,
+		};
+	}
+	if (!output.trim()) {
+		return {
+			ok: false,
+			error: appendPartialTranscript(
+				"delegate finished without a final text answer (its last assistant message carried no text — e.g. reasoning-only output); the work may still be complete — check the transcript tail below before retrying",
+				live,
+			),
 		};
 	}
 	return { ok: true, output };

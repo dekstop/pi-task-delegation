@@ -297,4 +297,28 @@ describe("finalizeChildOutcome", () => {
 		expect(r.output).toContain("[Warning: delegate hit its length limit");
 		expect(r.output).toContain("Partial findings...");
 	});
+
+	it("treats empty output after a stop as a failure, not a silent success", () => {
+		// Local thinking models can stream their whole final response as
+		// reasoning_content, leaving the committed message without text parts
+		// (stopReason "stop"). The transcript log still shows the report —
+		// never report that as an empty success.
+		const r = finalizeChildOutcome({
+			classified: { ok: true, stopReason: "stop" },
+			output: "",
+			liveTranscript: "→ [bash] $ git commit -m 'done'\n## Final report\nAll done.",
+		});
+		expect(r.ok).toBe(false);
+		expect(r.error).toContain("without a final text answer");
+		expect(r.error).toContain("Partial delegate transcript");
+		expect(r.error).toContain("## Final report");
+	});
+
+	it("treats whitespace-only output after a toolUse stop as a failure", () => {
+		const r = finalizeChildOutcome({
+			classified: { ok: true, stopReason: "toolUse" },
+			output: "   \n ",
+		});
+		expect(r.ok).toBe(false);
+	});
 });
