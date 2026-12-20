@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapChildResultToText, runDelegateTask, splitResultMeta } from "../src/tool.js";
+import { mapChildResultToText, formatDuration, runDelegateTask, splitResultMeta } from "../src/tool.js";
 import type { ChildResult } from "../src/executor.js";
 
 describe("mapChildResultToText", () => {
@@ -58,6 +58,29 @@ describe("mapChildResultToText", () => {
 		expect(text).toContain("(delegate completed without a final text response)");
 		expect(text).toContain("[Delegate transcript: /tmp/pi-delegate-abc12.log]");
 	});
+
+	it("reports the run's wall time on success as a trailing Took line", () => {
+		const result: ChildResult = { ok: true, scope: "project", output: "All done.", durationMs: 3210 };
+		const text = mapChildResultToText(result);
+		expect(text).toBe("All done.\nTook 3.2s");
+	});
+
+	it("reports the run's wall time on failure too", () => {
+		const result: ChildResult = { ok: false, scope: "project", output: "", error: "boom", durationMs: 1000 };
+		const text = mapChildResultToText(result);
+		expect(text).toBe("Delegate failed: boom\nTook 1.0s");
+	});
+
+	it("omits the Took line when the child never ran (no duration)", () => {
+		const result: ChildResult = { ok: false, scope: "project", output: "", error: "aborted" };
+		expect(mapChildResultToText(result)).not.toContain("Took");
+	});
+
+	it("formats durations like pi's bash-tool footer (one decimal, seconds)", () => {
+		expect(formatDuration(0)).toBe("0.0s");
+		expect(formatDuration(999)).toBe("1.0s");
+		expect(formatDuration(12345)).toBe("12.3s");
+	});
 });
 
 describe("splitResultMeta", () => {
@@ -90,6 +113,22 @@ describe("splitResultMeta", () => {
 		const { body, metaLines } = splitResultMeta(text);
 		expect(body).toBe(text);
 		expect(metaLines).toEqual([]);
+	});
+
+	it("strips the trailing Took line as metadata", () => {
+		const result: ChildResult = {
+			ok: true,
+			scope: "project",
+			output: "All done.",
+			transcriptPath: "/tmp/pi-delegate-abc.log",
+			durationMs: 65400,
+		};
+		const { body, metaLines } = splitResultMeta(mapChildResultToText(result));
+		expect(body).toBe("All done.");
+		expect(metaLines).toEqual([
+			"[Delegate transcript: /tmp/pi-delegate-abc.log]",
+			"Took 65.4s",
+		]);
 	});
 
 	it("handles failure text with metadata", () => {

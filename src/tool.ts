@@ -112,7 +112,17 @@ const SCRATCH_RETAINED_PREFIX = "Scratch retained at: ";
 const TRANSCRIPT_PREFIX = "[Delegate transcript: ";
 const SCRATCH_WARNING_PREFIX = "Warning: scratch cleanup failed: ";
 const SCRATCH_ERROR_PREFIX = "Scratch error: ";
-const META_PREFIXES: string[] = [SCRATCH_RETAINED_PREFIX, TRANSCRIPT_PREFIX, SCRATCH_WARNING_PREFIX, SCRATCH_ERROR_PREFIX];
+const TOOK_PREFIX = "Took ";
+const META_PREFIXES: string[] = [SCRATCH_RETAINED_PREFIX, TRANSCRIPT_PREFIX, SCRATCH_WARNING_PREFIX, SCRATCH_ERROR_PREFIX, TOOK_PREFIX];
+
+/**
+ * Format a wall-clock duration the way pi's built-in tools report time:
+ * the bash tool's result footer shows "Took 12.3s" (pi-coding-agent's
+ * formatDuration) — seconds with one decimal. Pure: no I/O.
+ */
+export function formatDuration(ms: number): string {
+	return `${(ms / 1000).toFixed(1)}s`;
+}
 
 /**
  * Split a mapped result text into its body and the trailing metadata lines
@@ -139,6 +149,10 @@ export function splitResultMeta(text: string): { body: string; metaLines: string
  * - ok:false → a useful error message (transcript log path and scratch
  *   errors appended, not replacing the main error).
  *
+ * When the run's wall time is known (durationMs — set once the child
+ * actually started running), a final "Took 12.3s" line is appended on
+ * both paths, matching pi's bash-tool timing footer.
+ *
  * The appended metadata lines are rendered as a footer below the result
  * text in the TUI (see splitResultMeta); the LLM-facing text keeps them.
  */
@@ -147,6 +161,7 @@ export function mapChildResultToText(result: ChildResult): string {
 	// (the session itself is in-memory); surface its path so the parent —
 	// or the user — can read the full transcript afterwards.
 	const transcriptLine = result.transcriptPath ? `${TRANSCRIPT_PREFIX}${result.transcriptPath}]` : "";
+	const tookLine = result.durationMs !== undefined ? `${TOOK_PREFIX}${formatDuration(result.durationMs)}` : "";
 	if (result.ok) {
 		const lines: string[] = [];
 		// A completed child with no final text is now rare (context exhaustion
@@ -155,6 +170,7 @@ export function mapChildResultToText(result: ChildResult): string {
 		if (result.scratchPath) lines.push(`${SCRATCH_RETAINED_PREFIX}${result.scratchPath}`);
 		if (transcriptLine) lines.push(transcriptLine);
 		if (result.scratchError) lines.push(`${SCRATCH_WARNING_PREFIX}${result.scratchError}`);
+		if (tookLine) lines.push(tookLine);
 		return lines.join("\n");
 	}
 
@@ -164,6 +180,9 @@ export function mapChildResultToText(result: ChildResult): string {
 	}
 	if (result.scratchError) {
 		parts.push(`${SCRATCH_ERROR_PREFIX}${result.scratchError}`);
+	}
+	if (tookLine) {
+		parts.push(tookLine);
 	}
 	return parts.join("\n");
 }

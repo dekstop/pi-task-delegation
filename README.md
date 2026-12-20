@@ -109,6 +109,8 @@ The live transcript is capped at the last N *visual* rows (N defaults to 10; see
 
 The delegate's live transcript (tool calls, tool output, assistant text) is written to `<tmpdir>/pi-delegate-<task-id>.log` as the run proceeds — the child session is in-memory, so this log is the only persistent record of what the delegate did. `tail -f` it while a delegate works, or read the whole story afterwards. In the TUI the path is shown below the result text (as a muted footer, so long output can't hide it); it is also part of the result the model sees as `[Delegate transcript: …]`, so the model can use it for follow-ups too. Nothing is written for runs that produce no transcript.
 
+Each result also closes with a `Took 12.3s` line: the wall time of the child's execution, measured from the moment the child starts running (once its instructions are prepared) until it completes — excluding setup and cleanup. Like Pi's bash tool, it renders as a muted footer in the TUI and is also part of the text the model sees.
+
 ## Configuration
 
 The preview line count is configurable through Pi's settings files —

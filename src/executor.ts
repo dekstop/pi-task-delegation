@@ -580,6 +580,13 @@ export interface ChildResult {
 	error?: string;
 	/** Child's final stopReason (diagnostics). */
 	stopReason?: string;
+	/**
+	 * Wall time of the child run in milliseconds: from the moment the task
+	 * prompt is issued (instructions/framing already prepared) until the
+	 * prompt settles — excludes parent-side setup and post-run cleanup.
+	 * Undefined when the child never started running.
+	 */
+	durationMs?: number;
 	/** Retained scratch path (isolated + retain only). */
 	scratchPath?: string;
 	/** Scratch cleanup failure message. */
@@ -654,6 +661,11 @@ export async function executeChildTask(
 	// flat builder.text log above stays the source of truth for onStatus.
 	const renderModel = new RenderModelBuilder(childCwd);
 	let promptError: string | undefined;
+	// Wall-clock timing of the child run: promptStartedAt is set when the
+	// task prompt is issued; runDurationMs is captured as soon as the prompt
+	// settles (before scratch cleanup / session dispose).
+	let promptStartedAt: number | undefined;
+	let runDurationMs: number | undefined;
 	let messages: AgentMessageLike[] = [];
 	let toolOutputTracker: Record<string, string> = {};
 	// Tool call ids seen streaming (toolcall_end): their lines are already
@@ -844,12 +856,17 @@ export async function executeChildTask(
 			}
 		});
 
-		// 7b. Run the task to completion.
+		// 7b. Run the task to completion. The clock starts here — the child's
+		// instructions/framing are already prepared — and stops when the
+		// prompt settles, so the reported duration is the child's execution
+		// wall time, not setup or cleanup.
+		promptStartedAt = Date.now();
 		try {
 			await session.prompt(task);
 		} catch (err) {
 			promptError = toMessage(err);
 		}
+		runDurationMs = Date.now() - promptStartedAt;
 
 		// 7c. Final flush so the last chunk isn't lost.
 		clearFlushTimer();
@@ -871,6 +888,7 @@ export async function executeChildTask(
 			output: "",
 			error: `failed to start child session: ${toMessage(err)}`,
 			transcriptPath: transcriptLog.hasContent() ? transcriptLog.path : undefined,
+			durationMs: promptStartedAt !== undefined ? Date.now() - promptStartedAt : undefined,
 		};
 	} finally {
 		// 11. Always clean up.
@@ -928,6 +946,7 @@ export async function executeChildTask(
 			error: finalized.error,
 			stopReason: classified.stopReason,
 			transcriptPath: transcriptLog.hasContent() ? transcriptLog.path : undefined,
+			durationMs: runDurationMs,
 		};
 	}
 
@@ -953,5 +972,6 @@ export async function executeChildTask(
 		scratchPath: scratchResultPath,
 		scratchError,
 		transcriptPath: transcriptLog.hasContent() ? transcriptLog.path : undefined,
+		durationMs: runDurationMs,
 	};
 }
