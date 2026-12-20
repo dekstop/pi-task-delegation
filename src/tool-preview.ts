@@ -135,11 +135,23 @@ export function renderToolCallLines(
 		expanded,
 		showImages: false,
 	};
+	// T-032: the stock edit renderer kicks off an async disk-based diff
+	// preview on its first renderCall with argsComplete — but in a delegate
+	// the child's edit has usually already written the file by then, so the
+	// preview reads post-edit content, fails to match oldText, and paints a
+	// red "not found" error until the next flush overwrites it with the
+	// real diff. Once the result is known the real diff arrives via
+	// renderResult (result.details.diff), which doesn't consult
+	// argsComplete — so withhold args completion from renderCall in that
+	// case and skip the stale preview. bash/read ignore argsComplete;
+	// write only uses it to pick a highlight-cache strategy (it falls back
+	// to a full rebuild).
+	const callArgsComplete = data.argsComplete && data.result === undefined;
 	holder.callComponent = def.renderCall(data.args, deps.theme, {
 		...ctxBase,
 		args: data.args,
 		executionStarted: data.executionStarted,
-		argsComplete: data.argsComplete,
+		argsComplete: callArgsComplete,
 		isPartial: false,
 		isError: false,
 		lastComponent: holder.callComponent,

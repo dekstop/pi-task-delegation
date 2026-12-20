@@ -44,18 +44,41 @@ before the edit's write.
   edit's write still races (or beats) the delayed preview read; adds TUI load.
 
 ## Acceptance criteria
-- [ ] No red not-found error flash for successful edit calls in the delegate
+- [x] No red not-found error flash for successful edit calls in the delegate
       preview (repro test inverted: asserts the diff appears directly).
-- [ ] Pre-execution diff preview still shows when the first argsComplete
+- [x] Pre-execution diff preview still shows when the first argsComplete
       flush happens before the result is known (mid-run edits).
-- [ ] Failed edits still render their error result; `npx vitest run` green.
+- [x] Failed edits still render their error result; `npx vitest run` green
+      (225 tests, 18 files).
 
 ### Next
-Move to active and implement the `argsComplete` suppression in
-`src/tool-preview.ts`, inverting the repro test.
+None — completed; see Outcome.
 
 ### Notes
 - Repro run output: flush1 pending bg → flush2 red "Could not find the exact
   text…" → flush3 correct diff. Confirmed against pi-coding-agent 0.73.1.
 - The error preview persisting would be worse than the flash: no re-kickoff
   happens once `previewArgsKey` matches and a preview is set.
+
+## Outcome (completed 2026-12-20)
+
+Implemented the preferred fix: `renderToolCallLines` (src/tool-preview.ts)
+now passes `argsComplete: data.argsComplete && data.result === undefined`
+to `renderCall` only (`callArgsComplete`), withholding args completion once
+the result is known so the stock renderer skips the stale disk preview;
+the real diff flows from `renderResult` (`result.details.diff`), which
+doesn't consult the flag. `renderResult`'s ctx keeps the truthful
+`data.argsComplete` — no stock renderResult reads it (bash/read: 0 uses;
+write's single use is in its renderCall, and its incremental highlight
+cache falls back to a full rebuild safely, verified in write.js).
+
+Tests: `test/edit-preview-race.test.ts` (renamed from the .repro
+characterisation test) — settled edit shows the diff with no error frame
+(the pre-fix code fails the flush2 assertion); mid-run pre-execution
+preview still renders from disk; failed edits still show their error.
+`test/tool-preview.test.ts` ctx-passthrough test updated to pin the new
+contract (callCtx.argsComplete false when result known; resultCtx true).
+Residual (accepted): if a flush lands between toolcall_end and
+execution_end (e.g. a parallel tool call streaming output), the preview
+kick-off can still race the write — much narrower than before, and the
+next flush restores the diff.

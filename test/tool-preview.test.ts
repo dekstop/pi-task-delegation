@@ -83,14 +83,17 @@ describe("renderToolCallLines (fake renderers)", () => {
 			cwd: "/cwd",
 			args: { command: "ls" },
 			executionStarted: true,
-			argsComplete: true,
+			// Result already known → renderCall is withheld args completion so
+			// the stock edit renderer skips its stale disk-based preview (T-032).
+			argsComplete: false,
 			isPartial: false,
 			isError: false,
 			expanded: false,
 			showImages: false,
 			lastComponent: undefined,
 		});
-		expect(resultCtx).toMatchObject({ toolCallId: "c1", isPartial: false, isError: false });
+		// renderResult keeps the truthful flag — nothing gates on it there.
+		expect(resultCtx).toMatchObject({ toolCallId: "c1", isPartial: false, isError: false, argsComplete: true });
 		expect(calls[0].args).toEqual({ command: "ls" });
 		expect(calls[1].result).toEqual({ content: [{ type: "text", text: "out" }], details: undefined });
 	});
