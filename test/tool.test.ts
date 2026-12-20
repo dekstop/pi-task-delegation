@@ -76,10 +76,16 @@ describe("mapChildResultToText", () => {
 		expect(mapChildResultToText(result)).not.toContain("Took");
 	});
 
-	it("formats durations like pi's bash-tool footer (one decimal, seconds)", () => {
+	it("formats durations like pi's bash-tool footer for short runs, coarser units for long ones", () => {
 		expect(formatDuration(0)).toBe("0.0s");
 		expect(formatDuration(999)).toBe("1.0s");
 		expect(formatDuration(12345)).toBe("12.3s");
+		expect(formatDuration(59_000)).toBe("59.0s");
+		expect(formatDuration(60_000)).toBe("1m 0s");
+		expect(formatDuration(263_000)).toBe("4m 23s");
+		expect(formatDuration(3_599_000)).toBe("59m 59s");
+		expect(formatDuration(3_600_000)).toBe("1h 0m");
+		expect(formatDuration(65_100_000)).toBe("18h 5m");
 	});
 });
 
@@ -121,13 +127,13 @@ describe("splitResultMeta", () => {
 			scope: "project",
 			output: "All done.",
 			transcriptPath: "/tmp/pi-delegate-abc.log",
-			durationMs: 65400,
+			durationMs: 65_400,
 		};
 		const { body, metaLines } = splitResultMeta(mapChildResultToText(result));
 		expect(body).toBe("All done.");
 		expect(metaLines).toEqual([
 			"[Delegate transcript: /tmp/pi-delegate-abc.log]",
-			"Took 65.4s",
+			"Took 1m 5s",
 		]);
 	});
 

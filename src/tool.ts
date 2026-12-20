@@ -116,12 +116,19 @@ const TOOK_PREFIX = "Took ";
 const META_PREFIXES: string[] = [SCRATCH_RETAINED_PREFIX, TRANSCRIPT_PREFIX, SCRATCH_WARNING_PREFIX, SCRATCH_ERROR_PREFIX, TOOK_PREFIX];
 
 /**
- * Format a wall-clock duration the way pi's built-in tools report time:
- * the bash tool's result footer shows "Took 12.3s" (pi-coding-agent's
- * formatDuration) — seconds with one decimal. Pure: no I/O.
+ * Format a wall-clock duration: seconds with one decimal (pi's bash-tool
+ * footer convention, e.g. "12.3s") for short runs; for long ones, coarser
+ * units — "4m 23s" (under an hour) or "1h 5m" (an hour or more, minutes
+ * rounded down) — so a multi-hour delegate never reports thousands of
+ * seconds. Pure: no I/O.
  */
 export function formatDuration(ms: number): string {
-	return `${(ms / 1000).toFixed(1)}s`;
+	const totalSeconds = Math.round(ms / 1000);
+	if (totalSeconds < 60) return `${(ms / 1000).toFixed(1)}s`;
+	const minutes = Math.floor(totalSeconds / 60);
+	if (minutes < 60) return `${minutes}m ${totalSeconds - minutes * 60}s`;
+	const hours = Math.floor(minutes / 60);
+	return `${hours}h ${minutes - hours * 60}m`;
 }
 
 /**
