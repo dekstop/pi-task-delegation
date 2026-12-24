@@ -1,5 +1,9 @@
 ## T-030 — Report upstream: unstyled close bracket in "more lines" hints
 
+## Gating
+
+Do not start this task without an explicit human request: it involves external communication (filing an issue/PR against the upstream pi repository).
+
 Pi's stock tool renderers build the truncation hint as
 `theme.fg("muted", "... (N more lines,")` + key hint + a bare unstyled `)`,
 so the closing bracket paints in the default foreground instead of muted.

@@ -1,5 +1,9 @@
 ## T-021 — Report pi-tui shrink re-anchor bug upstream
 
+## Gating
+
+Do not start this task without an explicit human request: it involves external communication (filing an issue against the upstream pi repository).
+
 pi-tui's differential renderer leaves blank lines at the bottom of the
 terminal when a rendered frame shrinks: `previousViewportTop` is a
 high-water ratchet (`Math.max`), shrink frames clear extra lines in

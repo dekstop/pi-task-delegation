@@ -1,5 +1,9 @@
 ## T-012 — Inherit parent context option
 
+## Gating
+
+Do not start this task without an explicit human request: it changes what the child receives (the parent's full conversation history), which has privacy/behaviour implications that should be an informed human decision.
+
 Add a delegate option so the child inherits the parent's full conversation history as a perfect copy, enabling prompt caching benefits.
 
 ## Dependencies
