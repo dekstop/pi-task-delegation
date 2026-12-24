@@ -343,7 +343,13 @@ export default function (pi: ExtensionAPI) {
 			}
 			try {
 				await handle.steer(routing.message);
-				ctx.ui.notify(`Sent to delegate ${routing.id}.`, "info");
+				// Removable confirmation: a notify() line is a permanent chat
+				// entry, so use a widget instead — cleared once the delegate
+				// actually picks the message up, which can take a while
+				// (steering is delivered after the current turn's tool calls).
+				const widgetKey = `delegate-steer-${routing.id}`;
+				ctx.ui.setWidget(widgetKey, [`Sent to delegate ${routing.id}…`]);
+				handle.onSteerSettled(() => ctx.ui.setWidget(widgetKey, undefined));
 			} catch {
 				ctx.ui.notify("Delegate finished before the message was delivered.", "error");
 			}

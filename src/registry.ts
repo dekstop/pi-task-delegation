@@ -11,6 +11,16 @@
 export interface DelegateHandle {
 	/** Queue a user message for the delegate (delivered after the current turn's tool calls). */
 	steer: (text: string) => Promise<void>;
+	/**
+	 * Register a callback fired once every steering message queued so far
+	 * has been delivered to the delegate (the steering queue has drained) —
+	 * or once the run ends with messages still queued (finished/aborted) —
+	 * or immediately if nothing is pending at registration time (e.g. the
+	 * message was already delivered between steer() and this call). Each
+	 * callback fires at most once; multiple registrations are all fired on
+	 * settle.
+	 */
+	onSteerSettled: (callback: () => void) => void;
 }
 
 const registry = new Map<string, DelegateHandle>();

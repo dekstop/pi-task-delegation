@@ -71,7 +71,7 @@ Each running delegate has a short, deterministic ID (e.g. `k3f9`), shown in its 
 - `/delegate <message>` — send to the only running delegate (errors if zero or several are running).
 - `/delegate <id> <message>` — send to a specific running delegate (running IDs are autocompleted). With several delegates running, this form is required.
 
-The command reports an error if no delegate is running or if the delegate finished before the message was delivered.
+The command reports an error if no delegate is running or if the delegate finished before the message was delivered. A `Sent to delegate <id>…` confirmation appears above the editor and disappears once the delegate actually receives the message — delivery happens after the current turn's tool calls, so it can take a while.
 
 ## Viewing delegate output
 

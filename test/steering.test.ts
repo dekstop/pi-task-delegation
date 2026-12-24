@@ -106,7 +106,7 @@ describe("routeDelegateInput", () => {
 
 describe("delegate registry", () => {
 	it("registers, looks up, and unregisters steer handles", () => {
-		const handle = { steer: async () => {} };
+		const handle = { steer: async () => {}, onSteerSettled: () => {} };
 		registerDelegate("tst1", handle);
 		expect(getDelegate("tst1")).toBe(handle);
 		expect(runningIds()).toContain("tst1");

@@ -22,6 +22,7 @@ import {
 	type ScratchConfig,
 } from "./scratch.js";
 import { createTranscriptLog } from "./transcript-log.js";
+import type { DelegateHandle } from "./registry.js";
 
 /**
  * Structural mirror of the Pi SDK message shapes, so the pure helpers stay
@@ -563,11 +564,12 @@ export interface ExecuteOptions {
 	onRenderModel?: (model: RenderModelSnapshot) => void;
 	/**
 	 * Called once the child session is created (before the task prompt runs),
-	 * with a handle exposing the session's steer(), so the caller can send
-	 * steering messages to the running delegate. A throwing hook must not
-	 * kill the child run.
+	 * with a handle exposing the session's steer() plus steer-delivery
+	 * tracking (see DelegateHandle in registry.ts), so the caller can send
+	 * steering messages to the running delegate and learn when they are
+	 * picked up. A throwing hook must not kill the child run.
 	 */
-	onSessionReady?: (handle: { steer: (text: string) => Promise<void> }) => void;
+	onSessionReady?: (handle: DelegateHandle) => void;
 }
 
 export interface ChildResult {
@@ -677,6 +679,23 @@ export async function executeChildTask(
 	let streamCallOpen = false;
 	let streamCallDetailShown = false;
 
+	// Steering-message delivery tracking (DelegateHandle.onSteerSettled):
+	// counts messages queued via steer() that the child has not picked up
+	// yet, and holds the callbacks to fire once the queue drains (or the
+	// run ends with messages still queued).
+	let pendingSteerCount = 0;
+	const steerSettledCallbacks: Array<() => void> = [];
+	const invokeSteerCallback = (callback: () => void) => {
+		try {
+			callback();
+		} catch (err) {
+			console.error("[pi-task-delegation] steer-settled callback failed:", err);
+		}
+	};
+	const fireSteerSettled = () => {
+		for (const callback of steerSettledCallbacks.splice(0)) invokeSteerCallback(callback);
+	};
+
 	// Coalesce transcript updates (~10/s cap) so the TUI isn't flooded per delta.
 	// Emit the full accumulated text each flush so the TUI always shows the
 	// complete live transcript rather than partial chunks.
@@ -720,11 +739,33 @@ export async function executeChildTask(
 		});
 		session = created.session;
 
-		// Expose the child's steer() to the caller (registry) as soon as the
-		// session exists. Guarded: a hook failure must not kill the run.
+		// Expose the child's steer() (plus steer-delivery tracking) to the
+		// caller (registry) as soon as the session exists. Guarded: a hook
+		// failure must not kill the run.
 		if (onSessionReady) {
 			try {
-				onSessionReady({ steer: (text: string) => session.steer(text) });
+				onSessionReady({
+					steer: async (text: string) => {
+						pendingSteerCount += 1;
+						try {
+							await session.steer(text);
+						} catch (err) {
+							// Nothing was queued (e.g. extension-command
+							// rejection) — undo the count.
+							pendingSteerCount -= 1;
+							throw err;
+						}
+					},
+					onSteerSettled: (callback: () => void) => {
+						if (pendingSteerCount === 0) {
+							// Nothing pending — e.g. the message was already
+							// delivered between steer() and this registration.
+							invokeSteerCallback(callback);
+							return;
+						}
+						steerSettledCallbacks.push(callback);
+					},
+				});
 			} catch (err) {
 				console.error("[pi-task-delegation] onSessionReady failed:", err);
 			}
@@ -850,6 +891,16 @@ export async function executeChildTask(
 						streamCallOpen = false;
 						streamCallDetailShown = false;
 					}
+				} else if (event.type === "queue_update") {
+					// The AgentSession re-emits this whenever the steering queue
+					// changes; an empty array means every message queued via
+					// steer() has been picked up by the agent (delivered as a
+					// user message_start) — or the queue was cleared (abort),
+					// in which case settling is right too.
+					if (pendingSteerCount > 0 && (event.steering ?? []).length === 0) {
+						pendingSteerCount = 0;
+						fireSteerSettled();
+					}
 				}
 			} catch {
 				// Transcript bookkeeping must never abort the child run.
@@ -891,6 +942,11 @@ export async function executeChildTask(
 			durationMs: promptStartedAt !== undefined ? Date.now() - promptStartedAt : undefined,
 		};
 	} finally {
+		// The run is over: any steering messages still queued will never be
+		// delivered (the delegate finished or was aborted) — settle so
+		// pending callbacks (e.g. the /delegate confirmation widget) clear.
+		pendingSteerCount = 0;
+		fireSteerSettled();
 		// 11. Always clean up.
 		unsubscribe?.();
 		clearFlushTimer();
