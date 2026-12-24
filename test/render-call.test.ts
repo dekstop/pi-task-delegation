@@ -62,6 +62,15 @@ describe("delegate renderCall (T-035)", () => {
 		expect(out).not.toContain("…");
 	});
 
+	it("strips a trailing ellipsis from the status — the label is shown in full", () => {
+		const lines = headerLines(def, { task: "x", status: "T-092 stage 1: disasm adjudication…" });
+		expect(lines[1]).toContain("T-092 stage 1: disasm adjudication");
+		expect(lines[1]).not.toContain("…");
+		const dotLines = headerLines(def, { task: "x", status: "Building project..." });
+		expect(dotLines[1]).toContain("Building project");
+		expect(dotLines[1]).not.toContain("...");
+	});
+
 	it("omits the colon when no status is set", () => {
 		const lines = headerLines(def, { task: "Summarise the setup steps." });
 		expect(lines[1]).toContain("Delegate [");

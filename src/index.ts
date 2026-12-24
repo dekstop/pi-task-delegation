@@ -165,7 +165,7 @@ export default function (pi: ExtensionAPI) {
 			"Use delegate to delegate a self-contained task to a fresh delegate when the work is isolated and does not need the parent's conversation history.",
 			"When there are multiple independent tasks, emit several delegate calls in a single response — they run in parallel. Only serialise when a task depends on the result of another.",
 			"For parallel project-scoped delegates, give each a disjoint set of files to touch; concurrent bash commands (git, builds) are not serialised. Prefer isolated scope for parallel work where feasible.",
-			"For long-running delegates, set `status` to a short human-readable label (e.g. \"Building project…\") shown in the delegate's header while it runs; omit it otherwise.",
+			"For long-running delegates, set `status` to a short human-readable label (e.g. \"Building project\") shown in the delegate's header while it runs; omit it otherwise. Write the label verbatim and in full — no trailing ellipsis, which would wrongly suggest the text is being trimmed.",
 		],
 		parameters: Type.Object({
 			task: Type.String({ description: "The task to delegate, in natural language." }),
@@ -184,7 +184,7 @@ export default function (pi: ExtensionAPI) {
 			status: Type.Optional(
 				Type.String({
 					description:
-						"Short human-readable label displayed on the delegate's title row while it runs (e.g. 'Building project…'). The task instruction is shown below the title row. Display-only.",
+						"Short human-readable label displayed on the delegate's title row while it runs, verbatim and in full (e.g. 'Building project') — no trailing ellipsis, which would wrongly suggest the text is being trimmed. The task instruction is shown below the title row. Display-only.",
 				}),
 			),
 		}),
@@ -193,7 +193,10 @@ export default function (pi: ExtensionAPI) {
 			const task = typeof args?.task === "string" ? args.task : "";
 			const scope = args?.scope ?? "project";
 			const scratch = args?.scratch;
-			const rawStatus = typeof args?.status === "string" ? args.status.trim() : "";
+			// Strip a trailing ellipsis: the label is shown verbatim and in
+			// full, and an ellipsis would wrongly suggest it is being trimmed
+			// for display (the model sometimes adds one, mimicking examples).
+			const rawStatus = (typeof args?.status === "string" ? args.status : "").trim().replace(/(?:…|\.\.\.)\s*$/, "");
 			const id = shortIdFor(context.toolCallId);
 			let label: string;
 			if (scope === "isolated") {

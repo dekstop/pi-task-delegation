@@ -18,8 +18,10 @@ export interface DelegateToolParams {
 	scope?: "project" | "isolated";
 	/**
 	 * Short human-readable label shown in the delegate's persistent header
-	 * row while it runs (e.g. "Building project…"). Display-only — it is
-	 * not passed to the child and does not go through the status channel.
+	 * row while it runs (e.g. "Building project") — verbatim and in full,
+	 * so a trailing ellipsis is stripped on render (it would wrongly
+	 * suggest trimming). Display-only — it is not passed to the child and
+	 * does not go through the status channel.
 	 */
 	status?: string;
 	/**
