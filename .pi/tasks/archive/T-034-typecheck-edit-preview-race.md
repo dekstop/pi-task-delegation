@@ -6,11 +6,12 @@
 - none
 
 ## Acceptance criteria
-- [ ] `npm run typecheck` exits clean.
-- [ ] The test still exercises the edit diff-preview race it was written for.
+- [x] `npm run typecheck` exits clean.
+- [x] The test still exercises the edit diff-preview race it was written for.
 
 ### Next
-Inspect test/edit-preview-race.test.ts around line 50; cast the partial context (e.g. `as unknown as ExtensionContext`) or complete the stub.
+None — complete.
 
-### Notes
-- Discovered while implementing T-033 (verified pre-existing via `git stash -u` + typecheck).
+### Outcome
+- Root cause: the SDK's `ToolDefinition.execute` now takes a 5th `ctx: ExtensionContext` argument; the test passed `{}`. The edit tool ignores the context (`execute(_…, _ctx)`), so the fix is a typed stub: `{} as ExtensionContext` (imported from the package root), with a comment explaining why.
+- Validated: `npm run typecheck` clean; full suite 235 passed.

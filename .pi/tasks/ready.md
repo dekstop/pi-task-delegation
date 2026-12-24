@@ -7,4 +7,3 @@
 | T-013 | Custom status message parameter | ready |
 | T-021 | Report pi-tui shrink re-anchor bug upstream | ready |
 | T-030 | Report upstream: unstyled close bracket in "more lines" hints | ready |
-| T-034 | Fix pre-existing typecheck failure in edit-preview-race.test.ts | ready |

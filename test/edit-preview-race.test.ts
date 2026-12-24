@@ -16,6 +16,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createEditToolDefinition, initTheme } from "@mariozechner/pi-coding-agent";
+import type { ExtensionContext } from "@mariozechner/pi-coding-agent";
 import type { ToolCallRenderData } from "../src/executor.js";
 import { renderToolCallLines, type ToolCallHolder, type ToolPreviewDeps } from "../src/tool-preview.js";
 
@@ -47,7 +48,9 @@ describe("edit preview not-found flash (T-032)", () => {
 				ARGS,
 				undefined,
 				() => {},
-				{},
+				// The edit tool ignores the context (execute(_…, _ctx)); the
+				// stub only needs to satisfy the ToolDefinition signature.
+				{} as ExtensionContext,
 			)) as any;
 
 			const data: ToolCallRenderData = {
