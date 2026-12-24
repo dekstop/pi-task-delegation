@@ -14,11 +14,11 @@
  * (provided by the Pi runtime at load time); this module stays SDK-free
  * so it is testable without the runtime.
  */
-import { PREVIEW_LIMIT_LINES } from "./tool.js";
+import { PREVIEW_LIMIT_LINES, TASK_PREVIEW_LINES } from "./tool.js";
 
-/** Bounds for the configurable preview line count. */
-const MIN_PREVIEW_LINES = 1;
-const MAX_PREVIEW_LINES = 50;
+/** Bounds for the configurable line-count settings. */
+const MIN_LINES = 1;
+const MAX_LINES = 50;
 
 /** Resolved settings for the delegate extension. */
 export interface DelegateSettings {
@@ -28,10 +28,20 @@ export interface DelegateSettings {
 	 * preview (head lines).
 	 */
 	previewLines: number;
+	/**
+	 * Number of task-instruction lines shown in the delegate call header
+	 * when collapsed (top N lines; ctrl+o expands the full instruction).
+	 */
+	taskLines: number;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
+}
+
+function resolveLineCount(value: unknown, fallback: number): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+	return Math.min(MAX_LINES, Math.max(MIN_LINES, Math.round(value)));
 }
 
 /**
@@ -49,9 +59,8 @@ export function resolveDelegateSettings(globalSettings: unknown, projectSettings
 		...(isRecord(globalSection) ? globalSection : {}),
 		...(isRecord(projectSection) ? projectSection : {}),
 	};
-	const value = merged.previewLines;
-	if (typeof value !== "number" || !Number.isFinite(value)) {
-		return { previewLines: PREVIEW_LIMIT_LINES };
-	}
-	return { previewLines: Math.min(MAX_PREVIEW_LINES, Math.max(MIN_PREVIEW_LINES, Math.round(value))) };
+	return {
+		previewLines: resolveLineCount(merged.previewLines, PREVIEW_LIMIT_LINES),
+		taskLines: resolveLineCount(merged.taskLines, TASK_PREVIEW_LINES),
+	};
 }

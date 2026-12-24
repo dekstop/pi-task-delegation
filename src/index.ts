@@ -27,7 +27,7 @@ import { Type } from "typebox";
 import { resolveDelegateSettings } from "./config.js";
 import { PreviewText } from "./preview.js";
 import { buildStyledSegments, type SegmentCache } from "./render.js";
-import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, splitResultMeta, truncateForHeader } from "./tool.js";
+import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, splitResultMeta, TASK_PREVIEW_LINES } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
 import type { RenderModelSnapshot, TranscriptBlock } from "./executor.js";
 import { buildLiveSegments, clearCompletedToolTimers, disposeToolCallHolders, type ToolCallHolder, type ToolPreviewDeps } from "./tool-preview.js";
@@ -44,6 +44,13 @@ const SEPARATOR = SEPARATOR_LINE + "\n";
  * historical result in a fresh process).
  */
 let currentPreviewLines = PREVIEW_LIMIT_LINES;
+
+/**
+ * Resolved `delegate.taskLines` — the instruction-line cap in the delegate
+ * call header (top N lines when collapsed). Same refresh lifecycle as
+ * currentPreviewLines.
+ */
+let currentTaskLines = TASK_PREVIEW_LINES;
 
 /**
  * Per-delegate live-render state, keyed by tool call id (parallel delegates
@@ -137,6 +144,7 @@ function refreshDelegateSettings(cwd: string): void {
 		const manager = SettingsManager.create(cwd);
 		const resolved = resolveDelegateSettings(manager.getGlobalSettings(), manager.getProjectSettings());
 		currentPreviewLines = resolved.previewLines;
+		currentTaskLines = resolved.taskLines;
 	} catch (err) {
 		console.warn("[pi-task-delegation] settings read failed; using default preview lines:", err);
 	}
@@ -176,7 +184,7 @@ export default function (pi: ExtensionAPI) {
 			status: Type.Optional(
 				Type.String({
 					description:
-						"Short human-readable label displayed in the delegate's header row while it runs (e.g. 'Building project…'). Shown instead of the task text; truncated if too long. Display-only.",
+						"Short human-readable label displayed on the delegate's title row while it runs (e.g. 'Building project…'). The task instruction is shown below the title row. Display-only.",
 				}),
 			),
 		}),
@@ -193,10 +201,23 @@ export default function (pi: ExtensionAPI) {
 			} else {
 				label = "Delegate";
 			}
-			// A custom status replaces the task snippet in the persistent
-			// header for the whole run; without it, behaviour is unchanged.
-			const header = rawStatus ? truncateForHeader(rawStatus) : task;
-			text.setText(SEPARATOR + theme.fg("toolTitle", theme.bold(`${label} [${id}]`)) + ": " + header);
+			// Title row: the label (bold toolTitle — the most prominent part)
+			// plus the optional status label, shown in full. The task
+			// instruction follows as dimmed body text: capped to the top
+			// `taskLines` lines when collapsed; ctrl+o expands the row and
+			// shows the full instruction.
+			let content = SEPARATOR + theme.fg("toolTitle", theme.bold(`${label} [${id}]`));
+			if (rawStatus) content += ": " + rawStatus;
+			if (task) {
+				const preview = collapsePreview(task, {
+					expanded: context.expanded ?? false,
+					mode: "head",
+					hint: keyHint("app.tools.expand", "to expand"),
+					limitLines: currentTaskLines,
+				});
+				content += "\n" + theme.fg("dim", preview.text);
+			}
+			text.setText(content);
 			return text;
 		},
 		renderResult(result, options, theme, context) {

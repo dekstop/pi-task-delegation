@@ -60,7 +60,9 @@ When the scratch directory of an isolated delegate is retained, the path is incl
 
 ### Custom status label
 
-For long-running delegates, the parent can set a short, human-readable `status` label, which is displayed in the delegate's persistent header row for the whole run, e.g. `Delegate [k3f9]: Building project…`. It is display-only — it is not sent to the delegate and does not appear in the result. Without it, the header shows the task text as usual.
+The delegate's title row shows the label and id (`Delegate [k3f9]`), plus a short, human-readable `status` label after a colon when set — shown for the whole run, e.g. `Delegate [k3f9]: Building project…`. It is display-only — it is not sent to the delegate and does not appear in the result.
+
+Below the title row, the task instruction is shown as dimmed body text: the top `taskLines` lines when collapsed (default 5, see Configuration), with a `... (N more lines, ctrl+o to expand)` hint when longer. Expanding the delegate row (ctrl+o) shows the full instruction.
 
 ### Parallel delegates
 
@@ -124,7 +126,8 @@ which overrides the user file):
 ```json
 {
   "delegate": {
-    "previewLines": 20
+    "previewLines": 20,
+    "taskLines": 6
   }
 }
 ```
@@ -133,6 +136,11 @@ which overrides the user file):
 preview shows: the live transcript tail while a delegate runs, and the
 collapsed final result. Invalid values fall back to the default. Changes
 are picked up on the next delegate run.
+
+`taskLines` (integer, 1–50, default 5) sets how many lines of the task
+instruction the delegate call header shows when collapsed — the top lines,
+with an expand hint; ctrl+o shows the full instruction. Invalid values fall
+back to the default. Changes are picked up on the next delegate run.
 
 ## Setup
 

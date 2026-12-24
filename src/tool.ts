@@ -32,6 +32,13 @@ export interface DelegateToolParams {
 /** Default number of lines the collapsed previews keep. */
 export const PREVIEW_LIMIT_LINES = 10;
 
+/**
+ * Default number of task-instruction lines shown in the delegate call
+ * header when collapsed (top N lines; the row expands with ctrl+o).
+ * Configurable via `delegate.taskLines` (see config.ts).
+ */
+export const TASK_PREVIEW_LINES = 5;
+
 /** The result of tailLines (see below). */
 export interface TailLinesResult {
 	/** The last `limitLines` logical lines (the whole text if shorter). */
@@ -198,17 +205,6 @@ export function mapChildResultToText(result: ChildResult): string {
 		parts.push(tookLine);
 	}
 	return parts.join("\n");
-}
-
-/**
- * Clamp a display string for the tool-call header row: trim it and cut to
- * `maxLength` characters (with a trailing ellipsis) so a long status or
- * task snippet cannot stretch the line. Pure: no I/O.
- */
-export function truncateForHeader(text: string, maxLength = 60): string {
-	const trimmed = text.trim();
-	if (trimmed.length <= maxLength) return trimmed;
-	return trimmed.slice(0, maxLength - 1) + "…";
 }
 
 export interface RunOptions {
