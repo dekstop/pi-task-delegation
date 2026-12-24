@@ -27,7 +27,7 @@ import { Type } from "typebox";
 import { resolveDelegateSettings } from "./config.js";
 import { PreviewText } from "./preview.js";
 import { buildStyledSegments, type SegmentCache } from "./render.js";
-import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, splitResultMeta } from "./tool.js";
+import { collapsePreview, PREVIEW_LIMIT_LINES, runDelegateTask, routeDelegateInput, shortIdFor, splitResultMeta, truncateForHeader } from "./tool.js";
 import type { DelegateToolParams } from "./tool.js";
 import type { RenderModelSnapshot, TranscriptBlock } from "./executor.js";
 import { buildLiveSegments, clearCompletedToolTimers, disposeToolCallHolders, type ToolCallHolder, type ToolPreviewDeps } from "./tool-preview.js";
@@ -157,6 +157,7 @@ export default function (pi: ExtensionAPI) {
 			"Use delegate to delegate a self-contained task to a fresh delegate when the work is isolated and does not need the parent's conversation history.",
 			"When there are multiple independent tasks, emit several delegate calls in a single response — they run in parallel. Only serialise when a task depends on the result of another.",
 			"For parallel project-scoped delegates, give each a disjoint set of files to touch; concurrent bash commands (git, builds) are not serialised. Prefer isolated scope for parallel work where feasible.",
+			"For long-running delegates, set `status` to a short human-readable label (e.g. \"Building project…\") shown in the delegate's header while it runs; omit it otherwise.",
 		],
 		parameters: Type.Object({
 			task: Type.String({ description: "The task to delegate, in natural language." }),
@@ -172,12 +173,19 @@ export default function (pi: ExtensionAPI) {
 						"Scratch lifecycle for isolated scope. 'ephemeral' (default): scratch removed after the task. 'retain': scratch kept after the task. Ignored for project scope.",
 				}),
 			),
+			status: Type.Optional(
+				Type.String({
+					description:
+						"Short human-readable label displayed in the delegate's header row while it runs (e.g. 'Building project…'). Shown instead of the task text; truncated if too long. Display-only.",
+				}),
+			),
 		}),
 		renderCall(args, theme, context) {
 			const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
 			const task = typeof args?.task === "string" ? args.task : "";
 			const scope = args?.scope ?? "project";
 			const scratch = args?.scratch;
+			const rawStatus = typeof args?.status === "string" ? args.status.trim() : "";
 			const id = shortIdFor(context.toolCallId);
 			let label: string;
 			if (scope === "isolated") {
@@ -185,7 +193,10 @@ export default function (pi: ExtensionAPI) {
 			} else {
 				label = "Delegate";
 			}
-			text.setText(SEPARATOR + theme.fg("toolTitle", theme.bold(`${label} [${id}]`)) + ": " + task);
+			// A custom status replaces the task snippet in the persistent
+			// header for the whole run; without it, behaviour is unchanged.
+			const header = rawStatus ? truncateForHeader(rawStatus) : task;
+			text.setText(SEPARATOR + theme.fg("toolTitle", theme.bold(`${label} [${id}]`)) + ": " + header);
 			return text;
 		},
 		renderResult(result, options, theme, context) {
@@ -275,6 +286,7 @@ export default function (pi: ExtensionAPI) {
 				task: params.task,
 				scope: params.scope,
 				scratch: params.scratch,
+				status: params.status,
 			};
 			try {
 				const outcome = await runDelegateTask(

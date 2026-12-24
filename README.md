@@ -26,7 +26,7 @@ Verify with `pi list`.
 
 ## Usage
 
-The extension registers a `delegate` tool. The parent agent calls it with a `task` string and optional `scope` and `scratch` parameters.
+The extension registers a `delegate` tool. The parent agent calls it with a `task` string and optional `scope`, `scratch` and `status` parameters.
 
 ### Basic (project-scoped) delegate
 
@@ -57,6 +57,10 @@ isolated delegate to generate 100 test records in this format, keep the files
 ```
 
 When the scratch directory of an isolated delegate is retained, the path is included in the result so the parent can access any files created during execution.
+
+### Custom status label
+
+For long-running delegates, the parent can set a short, human-readable `status` label, which is displayed in the delegate's persistent header row for the whole run, e.g. `Delegate [k3f9]: Building project…`. It is display-only — it is not sent to the delegate and does not appear in the result. Without it, the header shows the task text as usual.
 
 ### Parallel delegates
 

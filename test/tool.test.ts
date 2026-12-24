@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapChildResultToText, formatDuration, runDelegateTask, splitResultMeta } from "../src/tool.js";
+import { mapChildResultToText, formatDuration, runDelegateTask, splitResultMeta, truncateForHeader } from "../src/tool.js";
 import type { ChildResult } from "../src/executor.js";
 
 describe("mapChildResultToText", () => {
@@ -202,5 +202,34 @@ describe("runDelegateTask (SDK-free paths)", () => {
 		);
 		expect(outcome.ok).toBe(false);
 		expect(outcome.text).toMatch(/aborted/);
+	});
+
+	it("accepts a display-only status parameter without affecting the run", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		const outcome = await runDelegateTask(
+			"call-1",
+			{ task: "do a thing", status: "Doing a thing…" },
+			{ cwd: "/tmp" },
+			{ signal: controller.signal },
+		);
+		expect(outcome.ok).toBe(false);
+		expect(outcome.text).toMatch(/aborted/);
+	});
+});
+
+describe("truncateForHeader", () => {
+	it("returns short, trimmed text unchanged", () => {
+		expect(truncateForHeader("  Building project…  ")).toBe("Building project…");
+	});
+
+	it("truncates long text with an ellipsis", () => {
+		const out = truncateForHeader("a".repeat(100));
+		expect(out.length).toBe(60);
+		expect(out.endsWith("…")).toBe(true);
+	});
+
+	it("respects a custom max length", () => {
+		expect(truncateForHeader("hello world", 6)).toBe("hello…");
 	});
 });

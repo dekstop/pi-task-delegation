@@ -17,6 +17,12 @@ export interface DelegateToolParams {
 	/** Execution scope. Default: "project". */
 	scope?: "project" | "isolated";
 	/**
+	 * Short human-readable label shown in the delegate's persistent header
+	 * row while it runs (e.g. "Building project…"). Display-only — it is
+	 * not passed to the child and does not go through the status channel.
+	 */
+	status?: string;
+	/**
 	 * Scratch lifecycle for isolated scope. Default: "ephemeral".
 	 * Ignored for project scope.
 	 */
@@ -192,6 +198,17 @@ export function mapChildResultToText(result: ChildResult): string {
 		parts.push(tookLine);
 	}
 	return parts.join("\n");
+}
+
+/**
+ * Clamp a display string for the tool-call header row: trim it and cut to
+ * `maxLength` characters (with a trailing ellipsis) so a long status or
+ * task snippet cannot stretch the line. Pure: no I/O.
+ */
+export function truncateForHeader(text: string, maxLength = 60): string {
+	const trimmed = text.trim();
+	if (trimmed.length <= maxLength) return trimmed;
+	return trimmed.slice(0, maxLength - 1) + "…";
 }
 
 export interface RunOptions {
