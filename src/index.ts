@@ -206,9 +206,10 @@ export default function (pi: ExtensionAPI) {
 			}
 			// Title row: the label (bold toolTitle — the most prominent part)
 			// plus the optional status label, shown in full. The task
-			// instruction follows as dimmed body text: capped to the top
-			// `taskLines` lines when collapsed; ctrl+o expands the row and
-			// shows the full instruction.
+			// instruction follows as body text in the default text colour
+			// (readable; the bold title row carries the hierarchy): capped
+			// to the top `taskLines` lines when collapsed; ctrl+o expands
+			// the row and shows the full instruction.
 			let content = SEPARATOR + theme.fg("toolTitle", theme.bold(`${label} [${id}]`));
 			if (rawStatus) content += ": " + rawStatus;
 			if (task) {
@@ -218,7 +219,7 @@ export default function (pi: ExtensionAPI) {
 					hint: keyHint("app.tools.expand", "to expand"),
 					limitLines: currentTaskLines,
 				});
-				content += "\n" + theme.fg("dim", preview.text);
+				content += "\n" + preview.text;
 			}
 			text.setText(content);
 			return text;

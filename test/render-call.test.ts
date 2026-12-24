@@ -1,8 +1,8 @@
 /**
  * T-035: the delegate call header — a title row (bold label + id, plus the
- * optional status label shown in full) with the task instruction as a
- * dimmed body preview capped to the top `taskLines` lines (default 5),
- * expanded by ctrl+o (`context.expanded`).
+ * optional status label shown in full) with the task instruction as a body
+ * preview capped to the top `taskLines` lines (default 5), expanded by
+ * ctrl+o (`context.expanded`).
  */
 import { describe, expect, it } from "vitest";
 import { initTheme } from "@mariozechner/pi-coding-agent";

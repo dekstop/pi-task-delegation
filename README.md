@@ -62,7 +62,7 @@ When the scratch directory of an isolated delegate is retained, the path is incl
 
 The delegate's title row shows the label and id (`Delegate [k3f9]`), plus a short, human-readable `status` label after a colon when set — e.g. `Delegate [k3f9]: Building project`. The label is shown verbatim and in full for the whole run, so it should be written as a complete label — no trailing ellipsis, which would wrongly suggest the text is being trimmed. It is display-only — it is not sent to the delegate and does not appear in the result.
 
-Below the title row, the task instruction is shown as dimmed body text: the top `taskLines` lines when collapsed (default 5, see Configuration), with a `... (N more lines, ctrl+o to expand)` hint when longer. Expanding the delegate row (ctrl+o) shows the full instruction.
+Below the title row, the task instruction is shown as body text: the top `taskLines` lines when collapsed (default 5, see Configuration), with a `... (N more lines, ctrl+o to expand)` hint when longer. Expanding the delegate row (ctrl+o) shows the full instruction.
 
 ### Parallel delegates
 
