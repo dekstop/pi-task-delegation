@@ -4,8 +4,8 @@
  * Registers a single `delegate` tool that delegates a task to a fresh,
  * isolated in-process child AgentSession (see executor.ts). The child gets a
  * clean context (no parent history), the project working directory, and the
- * normal Pi tools (read, bash, edit, write) — but never the `delegate` tool
- * (no recursive delegation).
+ * session's full toolset (built-ins plus extension tools such as MCP tools)
+ * — but never the `delegate` tool (no recursive delegation).
  *
  * The pure logic lives in tool.ts (SDK-free at load time) so it is testable
  * without the Pi runtime; this file only wires the tool to the extension API.
@@ -157,7 +157,7 @@ export default function (pi: ExtensionAPI) {
 		description:
 			"Delegate a self-contained task to a fresh, isolated delegate. " +
 			"The delegate runs in a clean context (no shared conversation history) " +
-			"with the project working directory and the normal tools (read, bash, edit, write), " +
+			"with the project working directory and the session's tools (built-ins plus extension tools such as MCP tools), " +
 			"but cannot delegate further. Returns the delegate's final answer. " +
 			"Multiple delegate calls in a single response run in parallel.",
 		promptSnippet: "Delegate a task to a fresh, isolated delegate (clean context, no further delegation)",

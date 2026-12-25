@@ -3,9 +3,10 @@
  *
  * Runs a delegated task in a fresh, in-process child AgentSession with a
  * clean context (no parent history). The child receives the explicit task
- * text and the normal Pi tools (read, bash, edit, write) — but never the
- * `delegate` tool (no recursive delegation). The child uses the default
- * model (no model selection).
+ * text and the session's full toolset — the built-in tools (read, bash,
+ * edit, write) plus every tool the loaded extensions register (e.g. the
+ * MCP tools from pi-mcp) — but never the `delegate` tool (no recursive
+ * delegation). The child uses the default model (no model selection).
  *
  * Two execution scopes:
  *   - "project" (default): child works in the project cwd, no scratch dir.
@@ -729,15 +730,32 @@ export async function executeChildTask(
 		});
 		await loader.reload();
 
-		// 5. Fresh in-process child session: clean context, child cwd,
-		//    normal tools, never `delegate`.
+		// 5. Fresh in-process child session: clean context, child cwd.
+		//    No `tools` allow-list: it would filter out every extension
+		//    tool (e.g. pi-mcp's MCP tools) from the registry. Without it,
+		//    the SDK enables the default built-ins plus all extension
+		//    tools (registered during loader.reload() above, or later —
+		//    those auto-activate as they register).
 		const created = await createAgentSession({
 			resourceLoader: loader,
 			sessionManager: SessionManager.inMemory(),
 			cwd: childCwd,
-			tools: ["read", "bash", "edit", "write"],
 		});
 		session = created.session;
+
+		// 5b. Never hand the child the `delegate` tool (no recursive
+		//    delegation): deactivate it from the active tool set. The
+		//    child session loads this extension too (global packages), so
+		//    `delegate` is registered and active by default here.
+		//    Deactivation sticks: later registry refreshes only add
+		//    names not previously registered, and `delegate` is already
+		//    registered. setActiveToolsByName also rebuilds the system
+		//    prompt, so `delegate` stays out of the child's tool list.
+		const activeToolNames: string[] = session.getActiveToolNames();
+		const childToolNames = activeToolNames.filter((name: string) => name !== "delegate");
+		if (childToolNames.length !== activeToolNames.length) {
+			session.setActiveToolsByName(childToolNames);
+		}
 
 		// Expose the child's steer() (plus steer-delivery tracking) to the
 		// caller (registry) as soon as the session exists. Guarded: a hook

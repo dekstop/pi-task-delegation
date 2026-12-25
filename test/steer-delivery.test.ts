@@ -33,9 +33,16 @@ import type { DelegateHandle } from "../src/registry.js";
 function makeFakeSession(): any {
 	const listeners: Array<(e: any) => void> = [];
 	let release: (() => void) | null = null;
+	// Mirrors the real session: built-ins plus the `delegate` tool (registered
+	// by this extension) are active at creation time.
+	const toolState = { active: ["read", "bash", "edit", "write", "delegate"] as string[] };
 	const session: any = {
 		steerCalls: [] as string[],
 		messages: [],
+		getActiveToolNames: () => [...toolState.active],
+		setActiveToolsByName: (names: string[]) => {
+			toolState.active = [...names];
+		},
 		subscribe(cb: (e: any) => void) {
 			listeners.push(cb);
 			return () => {

@@ -113,8 +113,15 @@ import { executeChildTask } from "../src/executor.js";
 
 function makeFakeSession(events: any[], messages: any[] = [], delayMs = 0): any {
 	const listeners: Array<(e: any) => void> = [];
+	// Mirrors the real session: built-ins plus the `delegate` tool (registered
+	// by this extension) are active at creation time.
+	const toolState = { active: ["read", "bash", "edit", "write", "delegate"] as string[] };
 	return {
 		messages,
+		getActiveToolNames: () => [...toolState.active],
+		setActiveToolsByName: (names: string[]) => {
+			toolState.active = [...names];
+		},
 		subscribe(cb: (e: any) => void) {
 			listeners.push(cb);
 			return () => {

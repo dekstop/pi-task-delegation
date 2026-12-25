@@ -42,6 +42,9 @@ vi.mock("@mariozechner/pi-coding-agent", () => {
 		extensionRunner: any;
 		messages: any[] = [];
 		disposed = 0;
+		// Mirrors the real session: built-ins plus the `delegate` tool
+		// (registered by this extension) are active at creation time.
+		activeToolNames = ["read", "bash", "edit", "write", "delegate"];
 		constructor() {
 			this.extensionRunner = h.runnerExists ? new FakeExtensionRunner() : undefined;
 		}
@@ -58,6 +61,12 @@ vi.mock("@mariozechner/pi-coding-agent", () => {
 			];
 		}
 		abort() {}
+		getActiveToolNames() {
+			return [...this.activeToolNames];
+		}
+		setActiveToolsByName(names: string[]) {
+			this.activeToolNames = [...names];
+		}
 		dispose() {
 			this.disposed += 1;
 			h.events.push("dispose");

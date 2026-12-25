@@ -30,8 +30,15 @@ import { executeChildTask, type TranscriptBlock } from "../src/executor.js";
 /** A fake session that replays `events` to its subscribers during prompt(). */
 function makeFakeSession(events: any[], messages: any[] = []): any {
 	const listeners: Array<(e: any) => void> = [];
+	// Mirrors the real session: built-ins plus the `delegate` tool (registered
+	// by this extension) are active at creation time.
+	const toolState = { active: ["read", "bash", "edit", "write", "delegate"] as string[] };
 	return {
 		messages,
+		getActiveToolNames: () => [...toolState.active],
+		setActiveToolsByName: (names: string[]) => {
+			toolState.active = [...names];
+		},
 		subscribe(cb: (e: any) => void) {
 			listeners.push(cb);
 			return () => {
